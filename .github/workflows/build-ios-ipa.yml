@@ -10,15 +10,16 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Godot 4.8 (Apple Silicon) and iOS Export Templates
+      - name: Install Godot 4.8 and iOS Export Templates
         run: |
+          xcodebuild -version
           mkdir -p /tmp/godot_bin "$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
-          curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip
+          curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.x86_64.zip
           unzip -q /tmp/godot.zip -d /tmp/godot_bin
           GODOT_BIN=$(find /tmp/godot_bin -path "*/Contents/MacOS/Godot" -type f | head -n 1)
           chmod +x "$GODOT_BIN"
