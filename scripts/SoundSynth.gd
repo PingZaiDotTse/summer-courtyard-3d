@@ -151,7 +151,7 @@ func _update_mix(delta: float) -> void:
 		_bgm_weights[k] = w
 		var p: AudioStreamPlayer = _bgm_players[k]
 		if p.stream:
-			var eff := w * 0.48 * duck_mult
+			var eff := w * 0.70 * duck_mult
 			if eff <= 0.0008:
 				p.volume_db = -80.0
 				if p.playing:
@@ -165,9 +165,9 @@ func _update_mix(delta: float) -> void:
 
 	# Smoothly crossfade Nature & Weather Ambience layers
 	var is_day_amb := (h >= 6.0 and h < 18.8)
-	var day_amb_tgt := (0.28 if is_winter else (0.32 if is_rain else 0.62)) if is_day_amb else 0.0
-	var night_amb_tgt := (0.22 if is_winter else (0.28 if is_rain else 0.56)) if not is_day_amb else 0.0
-	var rain_amb_tgt := 0.76 if is_rain else 0.0
+	var day_amb_tgt := (0.30 if is_winter else (0.34 if is_rain else 0.72)) if is_day_amb else 0.0
+	var night_amb_tgt := (0.26 if is_winter else (0.32 if is_rain else 0.68)) if not is_day_amb else 0.0
+	var rain_amb_tgt := 0.84 if is_rain else 0.0
 	var amb_targets := {
 		"day": day_amb_tgt if amb_enabled else 0.0,
 		"night": night_amb_tgt if amb_enabled else 0.0,
@@ -178,7 +178,7 @@ func _update_mix(delta: float) -> void:
 		_amb_weights[k] = w
 		var p: AudioStreamPlayer = _amb_players[k]
 		if p.stream:
-			var eff := w * 0.42
+			var eff := w * 0.56
 			if eff <= 0.0008:
 				p.volume_db = -80.0
 				if p.playing:

@@ -48,69 +48,94 @@ void fragment() {
 	}
 	float w_grass = max(0.0, 1.0 - (w_stone + w_dirt + w_mud));
 
-	// Organic grassy border edges around flagstones
-	float edge_n = vnoise(world_pos.xz * 0.62) - 0.5;
+	// Organic grassy borders hugging courtyard flagstones
+	float edge_n = vnoise(world_pos.xz * 0.65) - 0.5;
 	w_stone = smoothstep(0.18, 0.72, w_stone + edge_n * 0.24);
 	w_grass = max(0.0, 1.0 - clamp(w_stone + w_dirt + w_mud, 0.0, 1.0));
 
-	vec2 uv_g = world_pos.xz * 0.21;
-	vec2 uv_s = world_pos.xz * 0.28;
-	vec2 uv_d = world_pos.xz * 0.24;
-	vec2 uv_m = world_pos.xz * 0.26;
+	// Dual-scale rotated grass UVs completely eliminate repeating green carpet tiling!
+	vec2 uv_g1 = world_pos.xz * 0.20;
+	vec2 uv_g2 = vec2(world_pos.x * 0.071 - world_pos.z * 0.052, world_pos.x * 0.052 + world_pos.z * 0.071);
+	vec2 uv_s  = world_pos.xz * 0.27;
+	vec2 uv_d  = world_pos.xz * 0.23;
+	vec2 uv_m  = world_pos.xz * 0.25;
 
-	// Calibrated rich Studio Ghibli ground tones (creamy sandstone, lush Totoro emerald grass)
-	vec3 c_grass = texture(tex_grass, uv_g).rgb * vec3(0.84, 0.94, 0.76);
-	vec3 c_stone = texture(tex_stone, uv_s).rgb * vec3(0.92, 0.87, 0.78);
-	vec3 c_dirt  = texture(tex_dirt,  uv_d).rgb * vec3(0.90, 0.82, 0.68);
-	vec3 c_mud   = texture(tex_soil,  uv_m).rgb * vec3(0.52, 0.68, 0.58);
+	// Calibrated directly to photo-1.jpg RGB medians:
+	// garden_greens (0.49, 0.51, 0.29), rice_paddies (0.59, 0.73, 0.33), yard_sandstone (0.81, 0.75, 0.58)
+	vec3 g_tex = mix(texture(tex_grass, uv_g1).rgb, texture(tex_grass, uv_g2).rgb, 0.45);
+	vec3 c_grass = g_tex * vec3(0.68, 0.76, 0.42);
+	vec3 c_stone = texture(tex_stone, uv_s).rgb * vec3(0.84, 0.77, 0.61);
+	vec3 c_dirt  = texture(tex_dirt,  uv_d).rgb * vec3(0.82, 0.73, 0.56);
+	vec3 c_mud   = texture(tex_soil,  uv_m).rgb * vec3(0.42, 0.54, 0.44);
 
-	// Soft painterly sunlight variation & distant Jiangnan terraced rice paddies!
-	float macro_n = vnoise(world_pos.xz * 0.048);
-	float paddy_grid = smoothstep(0.32, 0.74, sin(world_pos.x * 0.24) * sin(world_pos.z * 0.20) * 0.5 + 0.5);
-	float far_paddy = smoothstep(14.0, 26.0, length(world_pos.xz - vec2(0.0, -4.0)));
-	c_grass *= mix(vec3(0.82, 0.94, 0.82), vec3(1.06, 1.04, 0.80), macro_n);
-	c_grass = mix(c_grass, c_grass * mix(vec3(0.86, 1.00, 0.72), vec3(1.08, 1.08, 0.68), paddy_grid), far_paddy * 0.52);
+	// Soft painterly sunlight variation & authentic Jiangnan terraced rice paddies with subtle earth berms
+	float macro_n = vnoise(world_pos.xz * 0.045);
+	float micro_n = vnoise(world_pos.xz * 0.16);
+	c_grass *= mix(vec3(0.76, 0.86, 0.68), vec3(1.06, 1.02, 0.74), macro_n * 0.7 + micro_n * 0.3);
 
-	// 4-Season Studio Ghibli transformation
+	float far_paddy = smoothstep(13.0, 24.0, length(world_pos.xz - vec2(0.0, -4.0)));
+	vec2 cell_uv = vec2(world_pos.x * 0.075, world_pos.z * 0.095);
+	float cell_id = hash21(floor(cell_uv));
+	vec2 cell_f = fract(cell_uv);
+	float berm = 1.0 - smoothstep(0.03, 0.08, min(min(cell_f.x, 1.0 - cell_f.x), min(cell_f.y, 1.0 - cell_f.y)));
+	vec3 paddy_col = mix(vec3(0.46, 0.62, 0.26), vec3(0.64, 0.75, 0.34), cell_id);
+	paddy_col = mix(paddy_col, vec3(0.56, 0.54, 0.36), berm * 0.65);
+	c_grass = mix(c_grass, paddy_col, far_paddy * 0.72);
+
+	// Warm subtle stone tile aging variation (zero flat glare!)
+	c_stone *= mix(0.88, 1.04, micro_n);
+
+	// 4-Season watercolor palette shift
 	if (season_idx == 0) {
-		c_grass = mix(c_grass, c_grass * vec3(1.06, 1.08, 0.94), 0.50);
+		c_grass = mix(c_grass, c_grass * vec3(1.04, 1.06, 0.90), 0.45);
 	} else if (season_idx == 2) {
-		c_grass = mix(c_grass, vec3(c_grass.g * 1.24, c_grass.g * 0.84, c_grass.b * 0.38), 0.74);
+		c_grass = mix(c_grass, vec3(c_grass.g * 1.15, c_grass.g * 0.78, c_grass.b * 0.38), 0.72);
 	} else if (season_idx == 3) {
 		float snow_mask = smoothstep(0.24, 0.66, macro_n);
-		c_grass = mix(c_grass * vec3(0.82, 0.88, 0.96), vec3(0.86, 0.90, 0.95), 0.62 + snow_mask * 0.24);
-		c_stone = mix(c_stone, vec3(0.84, 0.88, 0.94), 0.34 * snow_mask);
+		c_grass = mix(c_grass * vec3(0.78, 0.84, 0.92), vec3(0.78, 0.82, 0.88), 0.58 + snow_mask * 0.24);
+		c_stone = mix(c_stone, vec3(0.76, 0.80, 0.86), 0.30 * snow_mask);
 	}
 
 	vec3 albedo = c_grass * w_grass + c_stone * w_stone + c_dirt * w_dirt + c_mud * w_mud;
 
-	// Dappled leafy afternoon sunbeams shimmering under the giant camphor tree & weeping willow!
-	float d_camphor = length(world_pos.xz - vec2(-4.0, -2.4));
-	float d_willow  = length(world_pos.xz - vec2(5.2, -3.2));
-	float canopy_zone = clamp((1.0 - smoothstep(3.2, 9.8, d_camphor)) + (1.0 - smoothstep(2.5, 7.2, d_willow)) * 0.85, 0.0, 1.0);
-	float leaf_gobo = vnoise(world_pos.xz * 1.38 + vec2(sin(TIME * 0.55) * 0.14, cos(TIME * 0.45) * 0.12));
-	float dapple = smoothstep(0.30, 0.68, leaf_gobo);
-	albedo *= mix(1.0, mix(0.68, 1.06, dapple), canopy_zone * 0.78);
+	// Rich dappled summer leaf shade under giant camphor tree & weeping willows + farmhouse eave shadow!
+	float d_camphor = length(world_pos.xz - vec2(-4.4, -2.6));
+	float d_willow1 = length(world_pos.xz - vec2(6.6, 9.6));
+	float d_willow2 = length(world_pos.xz - vec2(6.8, -9.6));
+	float canopy_zone = clamp(
+		(1.0 - smoothstep(2.6, 10.2, d_camphor)) * 0.92 +
+		(1.0 - smoothstep(2.0, 6.8, d_willow1)) * 0.72 +
+		(1.0 - smoothstep(2.0, 6.8, d_willow2)) * 0.72,
+		0.0, 1.0
+	);
+	float leaf_gobo = vnoise(world_pos.xz * 1.45 + vec2(sin(TIME * 0.48) * 0.12, cos(TIME * 0.40) * 0.10));
+	float dapple = smoothstep(0.28, 0.70, leaf_gobo);
+	albedo *= mix(1.0, mix(0.68, 1.04, dapple), canopy_zone * 0.76);
+
+	// Soft grounded ambient-occlusion band along the farmhouse porch & foundation
+	float house_x = 1.0 - smoothstep(4.2, 6.8, abs(world_pos.x - 0.6));
+	float house_z = 1.0 - smoothstep(1.8, 4.4, abs(world_pos.z + 5.8));
+	albedo *= mix(1.0, 0.82, house_x * house_z * 0.65);
 
 	albedo *= mix(1.0, 0.78, wetness);
 
-	vec3 n_g = texture(tex_grass_n, uv_g).rgb;
+	vec3 n_g = texture(tex_grass_n, uv_g1).rgb;
 	vec3 n_s = texture(tex_stone_n, uv_s).rgb;
 	vec3 n_d = texture(tex_dirt_n,  uv_d).rgb;
 	vec3 n_m = texture(tex_soil_n,  uv_m).rgb;
 
 	ALBEDO = albedo;
 	NORMAL_MAP = normalize(n_g * w_grass + n_s * w_stone + n_d * w_dirt + n_m * w_mud);
-	NORMAL_MAP_DEPTH = 0.56;
-	ROUGHNESS = mix(0.94, 0.42, wetness);
-	SPECULAR = mix(0.06, 0.34, wetness);
+	NORMAL_MAP_DEPTH = 0.50;
+	ROUGHNESS = mix(0.94, 0.44, wetness);
+	SPECULAR = mix(0.05, 0.28, wetness);
 }
 
 void light() {
 	const float INV_PI = 0.31830988;
 	float ndl = dot(NORMAL, LIGHT);
-	float lit = smoothstep(-0.18, 0.46, ndl) * ATTENUATION;
-	// Luminous cool-teal watercolor tree shadows + warm sunlit flagstones!
-	vec3 shadow_col = vec3(0.18, 0.30, 0.42) * (1.0 - lit);
-	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * INV_PI * (lit * 0.90 + shadow_col);
+	float lit = smoothstep(-0.22, 0.74, ndl) * ATTENUATION;
+	// Luminous airy watercolor shadows matching photo-1.jpg (never crushed muddy black!)
+	vec3 shadow_col = vec3(0.18, 0.24, 0.26) * (1.0 - lit);
+	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * INV_PI * (lit * 0.86 + shadow_col);
 }

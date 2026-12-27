@@ -8,7 +8,7 @@ uniform float wind_speed : hint_range(0.2, 4.0) = 1.5;
 uniform int anchor_mode = 0; // 0 = bottom anchored (flowers/reeds), 1 = top anchored (willow), 2 = canopy puff
 uniform int season_idx = 1;
 uniform float alpha_cut : hint_range(0.1, 0.9) = 0.42;
-uniform float backlit_boost : hint_range(0.0, 0.6) = 0.20;
+uniform float backlit_boost : hint_range(0.0, 0.6) = 0.14;
 
 varying float v_height_grad;
 
@@ -35,37 +35,39 @@ void fragment() {
 	if (tex.a < alpha_cut) {
 		discard;
 	}
-	vec3 col = tex.rgb * tint_color.rgb * 0.90;
+	// Grounded sunlit camphor & willow foliage matching photo-1.jpg (rich emerald shade -> warm sunlit leaf tips!)
+	vec3 col = tex.rgb * tint_color.rgb * 0.88;
+	float lum = dot(col, vec3(0.299, 0.587, 0.114));
+	col = mix(vec3(lum), col, 0.84);
 
-	// Sunlit golden-lime tips -> cool jade-emerald shadow base
 	float sun_grad = clamp(v_height_grad * 0.85 + 0.15, 0.0, 1.0);
-	col *= mix(vec3(0.74, 0.88, 0.84), vec3(1.08, 1.04, 0.86), sun_grad);
+	col *= mix(vec3(0.64, 0.78, 0.64), vec3(1.06, 1.04, 0.82), sun_grad);
 
 	// 4-Season Studio Ghibli foliage transformation
 	if (season_idx == 0) {
 		if (anchor_mode == 2) {
-			col = mix(col, vec3(0.96, 0.72, 0.80), 0.34 * sun_grad);
+			col = mix(col, vec3(0.90, 0.68, 0.76), 0.32 * sun_grad);
 		} else {
-			col *= vec3(1.04, 1.06, 0.96);
+			col *= vec3(1.02, 1.04, 0.92);
 		}
 	} else if (season_idx == 2) {
 		float gness = clamp(col.g - max(col.r, col.b) * 0.68, 0.0, 1.0);
-		vec3 aut = vec3(col.g * 1.24, col.g * 0.78, col.b * 0.36);
-		col = mix(col, aut, clamp(gness * 2.5, 0.0, 0.88));
+		vec3 aut = vec3(col.g * 1.18, col.g * 0.74, col.b * 0.34);
+		col = mix(col, aut, clamp(gness * 2.4, 0.0, 0.86));
 	} else if (season_idx == 3) {
-		col = mix(col, vec3(0.88, 0.92, 0.97), 0.46 * sun_grad + 0.16);
+		col = mix(col, vec3(0.80, 0.84, 0.90), 0.44 * sun_grad + 0.14);
 	}
 
 	ALBEDO = col;
-	ROUGHNESS = 0.88;
-	SPECULAR = 0.04;
+	ROUGHNESS = 0.90;
+	SPECULAR = 0.03;
 	BACKLIGHT = col * backlit_boost;
 }
 
 void light() {
 	const float INV_PI = 0.31830988;
-	float ndl = abs(dot(NORMAL, LIGHT)) * 0.55 + 0.45;
-	float lit = mix(0.40, 1.0, smoothstep(0.12, 0.85, ndl) * ATTENUATION);
-	vec3 shadow_jade = vec3(0.14, 0.28, 0.32) * (1.0 - lit);
-	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * INV_PI * (lit * 0.92 + shadow_jade);
+	float ndl = abs(dot(NORMAL, LIGHT)) * 0.65 + 0.35;
+	float lit = mix(0.42, 1.0, smoothstep(0.08, 0.84, ndl) * ATTENUATION);
+	vec3 shadow_forest = vec3(0.18, 0.28, 0.22) * (1.0 - lit);
+	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * INV_PI * (lit * 0.86 + shadow_forest);
 }

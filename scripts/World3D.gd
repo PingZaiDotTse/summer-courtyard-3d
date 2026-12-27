@@ -262,6 +262,19 @@ func _get_terrain_splat(x: float, z: float, h: float) -> Color:
 
 	return Color(stone, dirt, mud, 1.0)
 
+func _add_contact_shadow(parent_node: Node3D, rx: float, rz: float = -1.0, alpha: float = 0.42, local_offset: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	if rz < 0.0:
+		rz = rx
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(rx * 2.0, rz * 2.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = pm
+	mi.position = Vector3(local_offset.x, 0.025 + local_offset.y, local_offset.z)
+	mi.material_override = mat_lib.make_contact_shadow_mat(alpha)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent_node.add_child(mi)
+	return mi
+
 func _build_sky_and_lighting() -> void:
 	env_res = Environment.new()
 	env_res.background_mode = Environment.BG_SKY
@@ -269,27 +282,37 @@ func _build_sky_and_lighting() -> void:
 	sky.sky_material = mat_lib.sky_mat
 	env_res.sky = sky
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env_res.ambient_light_color = Color(0.58, 0.78, 0.96)
-	env_res.ambient_light_energy = 0.50
-	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 0.98
+	env_res.ambient_light_color = Color(0.56, 0.70, 0.80)
+	env_res.ambient_light_energy = 0.58
+	# Filmic tone curve lifts shadows & midtones warmly while compressing highlights < 0.86 (zero white blowout!)
+	env_res.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env_res.tonemap_exposure = 0.94
+	env_res.tonemap_white = 1.70
+	# Subtle cinema film grading matching photo-1.jpg's serene natural watercolor palette
+	env_res.adjustment_enabled = true
+	env_res.adjustment_brightness = 1.00
+	env_res.adjustment_contrast = 1.02
+	env_res.adjustment_saturation = 0.80
+	# Soft warm summer atmospheric distance mist blending far rice paddies into horizon
 	env_res.fog_enabled = true
 	env_res.fog_mode = Environment.FOG_MODE_DEPTH
-	env_res.fog_light_color = Color(0.70, 0.90, 0.98)
-	env_res.fog_density = 0.0042
-	env_res.fog_depth_begin = 34.0
-	env_res.fog_depth_end = 104.0
-	env_res.glow_enabled = true
-	env_res.glow_intensity = 0.22
-	env_res.glow_bloom = 0.06
+	env_res.fog_light_color = Color(0.76, 0.88, 0.94)
+	env_res.fog_density = 0.0046
+	env_res.fog_depth_begin = 24.0
+	env_res.fog_depth_end = 94.0
+	# Disable harsh daytime bloom (dynamically enabled softly ONLY at dusk/night for lanterns!)
+	env_res.glow_enabled = false
+	env_res.glow_hdr_threshold = 1.30
+	env_res.glow_intensity = 0.18
+	env_res.glow_bloom = 0.04
 
 	env_node = WorldEnvironment.new()
 	env_node.environment = env_res
 	add_child(env_node)
 
 	sun_light = DirectionalLight3D.new()
-	sun_light.light_energy = 1.02
-	sun_light.light_color = Color(1.0, 0.96, 0.86)
+	sun_light.light_energy = 0.94
+	sun_light.light_color = Color(1.0, 0.92, 0.78)
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.04
 	sun_light.shadow_normal_bias = 1.15
@@ -384,14 +407,20 @@ func _build_architecture_and_props() -> void:
 	# 1. Iconic 2-Story Jiangnan White-Wall Dark-Tile Farmhouse
 	_spawn_glb("farmhouse.glb", Vector3(FARMHOUSE_POS.x, 0.0, FARMHOUSE_POS.y), 0.0, 1.0)
 
-	# 2. Courtyard Landmarks (exact cozy layout matching photo-1.jpg!)
-	_spawn_glb("stone_table_set.glb", STONE_TABLE_POS, 0.2, 1.08)
-	_spawn_glb("drying_pergola.glb", DRYING_POS, 0.14, 1.05)
+	# 2. Courtyard Landmarks (exact cozy layout matching photo-1.jpg!) + Grounded Contact AO Shadows
+	var tbl_n := _spawn_glb("stone_table_set.glb", STONE_TABLE_POS, 0.2, 1.08)
+	_add_contact_shadow(tbl_n, 1.75, 1.75, 0.44)
+	var dry_n := _spawn_glb("drying_pergola.glb", DRYING_POS, 0.14, 1.05)
+	_add_contact_shadow(dry_n, 2.55, 1.75, 0.40, Vector3(0.0, 0.0, 0.0))
 	_spawn_glb("wooden_dock.glb", Vector3(7.6, -0.42, -0.4), PI * 0.5, 1.05)
-	_spawn_glb("stone_bench.glb", Vector3(4.4, 0.0, 3.8), -PI * 0.42, 1.05)
-	_spawn_glb("water_jar.glb", Vector3(4.5, 0.0, 6.2), 0.0, 1.15)
-	_spawn_glb("water_jar.glb", Vector3(-6.2, 0.0, 15.2), 0.6, 1.05)
-	_spawn_glb("wheelbarrow.glb", Vector3(4.6, 0.0, 8.8), -0.85, 1.10)
+	var bnc_n := _spawn_glb("stone_bench.glb", Vector3(4.4, 0.0, 3.8), -PI * 0.42, 1.05)
+	_add_contact_shadow(bnc_n, 1.15, 0.52, 0.44)
+	var jar1 := _spawn_glb("water_jar.glb", Vector3(4.5, 0.0, 6.2), 0.0, 1.15)
+	_add_contact_shadow(jar1, 0.65, 0.65, 0.48)
+	var jar2 := _spawn_glb("water_jar.glb", Vector3(-6.2, 0.0, 15.2), 0.6, 1.05)
+	_add_contact_shadow(jar2, 0.62, 0.62, 0.46)
+	var wb_n := _spawn_glb("wheelbarrow.glb", Vector3(4.6, 0.0, 8.8), -0.85, 1.10)
+	_add_contact_shadow(wb_n, 0.85, 0.58, 0.44)
 
 	# 3. Scenic Arched Jiangnan Village Stone Bridge across the northern stream!
 	_spawn_glb("stone_bridge.glb", Vector3(-2.0, -0.25, -22.2), 0.06, 1.15)
@@ -420,8 +449,8 @@ func _build_architecture_and_props() -> void:
 	cl_root.add_child(lmi)
 
 	var shirt_tints: Array[Color] = [
-		Color(1.0, 1.0, 1.0), Color(0.76, 0.90, 1.0), Color(1.0, 0.78, 0.84),
-		Color(1.0, 0.94, 0.64), Color(0.84, 0.98, 0.84)
+		Color(0.86, 0.84, 0.78), Color(0.68, 0.78, 0.86), Color(0.86, 0.68, 0.72),
+		Color(0.88, 0.82, 0.58), Color(0.70, 0.82, 0.68)
 	]
 	var shirt_quad := QuadMesh.new()
 	shirt_quad.size = Vector2(0.72, 0.86)
@@ -857,8 +886,9 @@ func _rebuild_plot_crop_meshes(idx: int, crop_id: String) -> void:
 # VEHICLES, WHITE CAT, POULTRY, WATERFOWL & 3 STORY NPCS
 # ==========================================================
 func _build_vehicles_and_cast() -> void:
-	# 1. Rideable Black Electric Scooter + real Night Headlight SpotLight3D!
+	# 1. Rideable Black Electric Scooter + real Night Headlight SpotLight3D + Grounded Contact AO!
 	scooter_node = _spawn_glb("scooter.glb", SCOOTER_HOME, 0.55, 1.05)
+	_add_contact_shadow(scooter_node, 0.56, 0.96, 0.46)
 	scooter_spot = SpotLight3D.new()
 	scooter_spot.position = Vector3(0.0, 0.95, 0.65)
 	scooter_spot.rotation_degrees = Vector3(-12.0, 180.0, 0.0)
@@ -871,12 +901,13 @@ func _build_vehicles_and_cast() -> void:
 	# 2. Rowable Wooden Rowboat moored beside wooden dock!
 	boat_node = _spawn_glb("rowboat.glb", BOAT_HOME, -0.35, 1.10)
 
-	# 3. White Cat 小白
+	# 3. White Cat 小白 + Grounded Contact AO Shadow
 	cat_node = _spawn_glb("cat_white.glb", CAT_HOME, -0.6, 1.15)
+	_add_contact_shadow(cat_node, 0.36, 0.42, 0.44)
 	cat_tail = cat_node.find_child("TailPivot", true, false) as Node3D
 	cat_head = cat_node.find_child("HeadPivot", true, false) as Node3D
 
-	# 4. Courtyard Rooster & 3 Hens
+	# 4. Courtyard Rooster & 3 Hens + Grounded Contact AO Shadows
 	var ch_specs: Array[Dictionary] = [
 		{"glb": "rooster.glb", "pos": Vector3(-2.4, 0.0, 0.4), "sc": 1.15},
 		{"glb": "hen.glb",     "pos": Vector3(-3.8, 0.0, 2.8), "sc": 1.08},
@@ -886,6 +917,7 @@ func _build_vehicles_and_cast() -> void:
 	for sp in ch_specs:
 		var p: Vector3 = sp["pos"]
 		var ch_n := _spawn_glb(String(sp["glb"]), p, randf() * TAU, float(sp["sc"]))
+		_add_contact_shadow(ch_n, 0.28, 0.32, 0.40)
 		chickens.append({
 			"node": ch_n,
 			"target": p + Vector3(randf_range(-2.2, 2.2), 0.0, randf_range(-2.2, 2.2)),
@@ -896,10 +928,11 @@ func _build_vehicles_and_cast() -> void:
 	chicken_egg_node = Node3D.new()
 	chicken_egg_node.position = Vector3(-3.5, 0.0, -0.6)
 	var em := SphereMesh.new(); em.radius = 0.11; em.height = 0.26
-	var emat := StandardMaterial3D.new(); emat.albedo_color = Color(1.0, 0.95, 0.80); emat.emission_enabled = true; emat.emission = Color(1.0, 0.90, 0.55); emat.emission_energy_multiplier = 0.25
+	var emat := StandardMaterial3D.new(); emat.albedo_color = Color(0.88, 0.80, 0.66)
 	for ex in [-0.11, 0.09]:
 		var emi := MeshInstance3D.new(); emi.mesh = em; emi.position = Vector3(ex, 0.10, 0.0)
 		emi.material_override = emat; chicken_egg_node.add_child(emi)
+	_add_contact_shadow(chicken_egg_node, 0.26, 0.22, 0.36)
 	add_child(chicken_egg_node)
 
 	# 5. Swimming White Geese & Mallard Ducks in the Emerald Lotus Pond!
@@ -921,9 +954,10 @@ func _build_vehicles_and_cast() -> void:
 
 	duck_egg_node = Node3D.new()
 	duck_egg_node.position = Vector3(6.0, 0.0, 7.2)
-	var demat := StandardMaterial3D.new(); demat.albedo_color = Color(0.76, 0.96, 0.94); demat.emission_enabled = true; demat.emission = Color(0.65, 0.94, 0.90); demat.emission_energy_multiplier = 0.25
+	var demat := StandardMaterial3D.new(); demat.albedo_color = Color(0.68, 0.82, 0.78)
 	var demi := MeshInstance3D.new(); demi.mesh = em; demi.position = Vector3(0, 0.10, 0)
 	demi.material_override = demat; duck_egg_node.add_child(demi)
+	_add_contact_shadow(duck_egg_node, 0.22, 0.22, 0.36)
 	add_child(duck_egg_node)
 
 	# 6. 3 Sculpted Animal Crossing 3D Visiting Story NPCs (clean storybook view, zero floating text clutter!)
@@ -976,6 +1010,7 @@ func _build_vehicles_and_cast() -> void:
 		var p: Vector3 = nd["pos"]
 		p.y = get_terrain_height(p.x, p.z)
 		var nn := _spawn_glb(String(nd["glb"]), p, float(nd["rot"]), 1.12)
+		_add_contact_shadow(nn, 0.48, 0.48, 0.44)
 		nd["node"] = nn
 		nd["head"] = nn.find_child("HeadPivot", true, false)
 		npcs.append(nd)
@@ -991,8 +1026,9 @@ func _build_vehicles_and_cast() -> void:
 	var canv := MeshInstance3D.new()
 	var cm := BoxMesh.new(); cm.size = Vector3(0.68, 0.52, 0.04)
 	canv.mesh = cm; canv.position = Vector3(0, 1.08, -0.05); canv.rotation.x = -0.14
-	var cmat := StandardMaterial3D.new(); cmat.albedo_color = Color(0.98, 0.96, 0.90)
+	var cmat := StandardMaterial3D.new(); cmat.albedo_color = Color(0.86, 0.83, 0.76)
 	canv.material_override = cmat; easel.add_child(canv)
+	_add_contact_shadow(easel, 0.48, 0.42, 0.36)
 	add_child(easel)
 
 # ==========================================================
@@ -1002,6 +1038,7 @@ func _build_player_and_camera() -> void:
 	player_root = Node3D.new()
 	player_root.position = Vector3(-1.4, 0.0, 2.2)
 	add_child(player_root)
+	_add_contact_shadow(player_root, 0.52, 0.52, 0.46)
 
 	hero_model = _spawn_glb("hero.glb", Vector3.ZERO, 0.0, 1.12, player_root)
 	hero_torso = hero_model.find_child("TorsoPivot", true, false) as Node3D
@@ -2053,67 +2090,67 @@ func _update_day_night_and_season(force: bool) -> void:
 	var is_rain := GameState.weather == "rain"
 	mat_lib.update_season_and_weather(GameState.season_idx, is_rain)
 
-	# Luminous Makoto Shinkai / Studio Ghibli 24-hour palette!
+	# Film-calibrated 24-hour watercolor palette matched directly to photo-1.jpg (airy sunlit midtones, zero blown-out whites!)
 	var night_f := 0.0
 	var sunset_f := 0.0
-	var sun_col := Color(1.0, 0.96, 0.86)
-	var sun_energy := 1.16
-	var amb_col := Color(0.56, 0.76, 0.95)
-	var amb_energy := 0.42
-	var zenith := Color(0.05, 0.34, 0.86)
-	var horizon := Color(0.34, 0.72, 0.96)
+	var sun_col := Color(1.0, 0.94, 0.80)
+	var sun_energy := 1.04
+	var amb_col := Color(0.56, 0.70, 0.80)
+	var amb_energy := 0.58
+	var zenith := Color(0.24, 0.62, 0.96)
+	var horizon := Color(0.64, 0.88, 0.98)
 	var cloud_lit := Color(1.0, 0.99, 0.96)
-	var cloud_sh := Color(0.62, 0.76, 0.92)
-	var water_sky := Color(0.18, 0.58, 0.82)
+	var cloud_sh := Color(0.72, 0.84, 0.94)
+	var water_sky := Color(0.46, 0.74, 0.84)
 	var sun_elev := -42.0
 	var sun_azim := -34.0
 
 	if h >= 19.2 or h < 5.2:
 		night_f = 1.0
-		sun_col = Color(0.58, 0.72, 0.96)
+		sun_col = Color(0.54, 0.68, 0.92)
 		sun_energy = 0.36
-		amb_col = Color(0.24, 0.36, 0.58)
-		amb_energy = 0.42
-		zenith = Color(0.04, 0.08, 0.22)
-		horizon = Color(0.11, 0.20, 0.38)
-		cloud_lit = Color(0.24, 0.35, 0.56)
-		cloud_sh = Color(0.10, 0.16, 0.30)
-		water_sky = Color(0.12, 0.26, 0.48)
+		amb_col = Color(0.24, 0.36, 0.54)
+		amb_energy = 0.46
+		zenith = Color(0.05, 0.10, 0.24)
+		horizon = Color(0.13, 0.22, 0.38)
+		cloud_lit = Color(0.24, 0.34, 0.52)
+		cloud_sh = Color(0.11, 0.17, 0.28)
+		water_sky = Color(0.14, 0.28, 0.46)
 		sun_elev = -42.0
 		sun_azim = 32.0
 	elif h >= 16.5 and h < 19.2:
 		sunset_f = clampf((h - 16.5) / 1.4, 0.0, 1.0)
 		night_f = clampf((h - 17.9) / 1.3, 0.0, 1.0)
-		sun_col = Color(1.0, 0.96, 0.86).lerp(Color(1.0, 0.60, 0.32), sunset_f).lerp(Color(0.58, 0.72, 0.96), night_f)
-		sun_energy = lerpf(lerpf(1.02, 0.86, sunset_f), 0.36, night_f)
-		amb_col = Color(0.58, 0.78, 0.96).lerp(Color(0.76, 0.54, 0.48), sunset_f).lerp(Color(0.24, 0.36, 0.58), night_f)
-		amb_energy = lerpf(0.50, 0.42, night_f)
-		zenith = Color(0.10, 0.46, 0.90).lerp(Color(0.22, 0.34, 0.66), sunset_f).lerp(Color(0.04, 0.08, 0.22), night_f)
-		horizon = Color(0.68, 0.91, 0.99).lerp(Color(0.98, 0.58, 0.36), sunset_f).lerp(Color(0.11, 0.20, 0.38), night_f)
-		cloud_lit = Color(1.0, 0.99, 0.96).lerp(Color(1.0, 0.78, 0.54), sunset_f).lerp(Color(0.24, 0.35, 0.56), night_f)
-		cloud_sh = Color(0.72, 0.84, 0.96).lerp(Color(0.56, 0.40, 0.54), sunset_f).lerp(Color(0.10, 0.16, 0.30), night_f)
-		water_sky = Color(0.46, 0.80, 0.96).lerp(Color(0.78, 0.48, 0.36), sunset_f).lerp(Color(0.12, 0.26, 0.48), night_f)
+		sun_col = Color(1.0, 0.94, 0.80).lerp(Color(0.98, 0.60, 0.34), sunset_f).lerp(Color(0.54, 0.68, 0.92), night_f)
+		sun_energy = lerpf(lerpf(1.04, 0.86, sunset_f), 0.36, night_f)
+		amb_col = Color(0.56, 0.70, 0.80).lerp(Color(0.70, 0.52, 0.46), sunset_f).lerp(Color(0.24, 0.36, 0.54), night_f)
+		amb_energy = lerpf(0.58, 0.46, night_f)
+		zenith = Color(0.24, 0.62, 0.96).lerp(Color(0.24, 0.38, 0.64), sunset_f).lerp(Color(0.05, 0.10, 0.24), night_f)
+		horizon = Color(0.64, 0.88, 0.98).lerp(Color(0.96, 0.62, 0.40), sunset_f).lerp(Color(0.13, 0.22, 0.38), night_f)
+		cloud_lit = Color(1.0, 0.99, 0.96).lerp(Color(0.98, 0.78, 0.54), sunset_f).lerp(Color(0.24, 0.34, 0.52), night_f)
+		cloud_sh = Color(0.72, 0.84, 0.94).lerp(Color(0.54, 0.40, 0.50), sunset_f).lerp(Color(0.11, 0.17, 0.28), night_f)
+		water_sky = Color(0.46, 0.74, 0.84).lerp(Color(0.74, 0.48, 0.38), sunset_f).lerp(Color(0.14, 0.28, 0.46), night_f)
 		sun_elev = lerpf(-42.0, -16.0, sunset_f)
 		sun_azim = lerpf(-34.0, -76.0, sunset_f)
 	elif h >= 5.2 and h < 8.5:
 		var m := 1.0 - clampf((h - 5.2) / 3.3, 0.0, 1.0)
-		sun_col = Color(1.0, 0.96, 0.86).lerp(Color(1.0, 0.80, 0.64), m)
-		sun_energy = lerpf(1.02, 0.76, m)
-		horizon = Color(0.68, 0.91, 0.99).lerp(Color(0.96, 0.80, 0.72), m)
+		sun_col = Color(1.0, 0.94, 0.80).lerp(Color(0.98, 0.78, 0.60), m)
+		sun_energy = lerpf(1.04, 0.78, m)
+		horizon = Color(0.64, 0.88, 0.98).lerp(Color(0.92, 0.78, 0.70), m)
 		sun_elev = lerpf(-42.0, -24.0, m)
 		sun_azim = lerpf(-34.0, 52.0, m)
 
 	if is_rain:
-		sun_energy *= 0.66
-		zenith = zenith.lerp(Color(0.46, 0.54, 0.62), 0.62)
-		horizon = horizon.lerp(Color(0.66, 0.72, 0.78), 0.62)
+		sun_energy *= 0.68
+		zenith = zenith.lerp(Color(0.48, 0.54, 0.60), 0.60)
+		horizon = horizon.lerp(Color(0.66, 0.72, 0.76), 0.60)
 
 	sun_light.rotation_degrees = Vector3(sun_elev, sun_azim, 0.0)
 	sun_light.light_color = sun_col
 	sun_light.light_energy = sun_energy
 	env_res.ambient_light_color = amb_col
 	env_res.ambient_light_energy = amb_energy
-	env_res.fog_light_color = horizon
+	env_res.fog_light_color = horizon.lerp(Color(0.78, 0.86, 0.82), 0.20 * (1.0 - night_f))
 
 	var sdir := -sun_light.global_transform.basis.z
 	mat_lib.sky_mat.set_shader_parameter("zenith_color", Vector3(zenith.r, zenith.g, zenith.b))
@@ -2122,16 +2159,17 @@ func _update_day_night_and_season(force: bool) -> void:
 	mat_lib.sky_mat.set_shader_parameter("cloud_shade_color", Vector3(cloud_sh.r, cloud_sh.g, cloud_sh.b))
 	mat_lib.sky_mat.set_shader_parameter("sun_dir", sdir)
 	mat_lib.sky_mat.set_shader_parameter("night_amount", night_f)
-	mat_lib.sky_mat.set_shader_parameter("cloud_cover", 0.34 if is_rain else 0.46)
+	mat_lib.sky_mat.set_shader_parameter("cloud_cover", 0.32 if is_rain else 0.42)
 
 	mat_lib.water_mat.set_shader_parameter("sky_reflect_color", water_sky)
-	mat_lib.water_mat.set_shader_parameter("sun_sparkle", 0.16 if (night_f > 0.5 or is_rain) else 0.52)
+	mat_lib.water_mat.set_shader_parameter("sun_sparkle", 0.16 if (night_f > 0.5 or is_rain) else 0.40)
 
 	var glow_f := maxf(night_f, sunset_f * 0.75)
+	env_res.glow_enabled = glow_f > 0.25
 	mat_lib.update_night_glow(glow_f, ride_mode == RideMode.SCOOTER)
-	porch_light.light_energy = glow_f * 3.0
-	bench_light.light_energy = glow_f * 2.0
-	scooter_spot.light_energy = 4.2 if (ride_mode == RideMode.SCOOTER and glow_f > 0.25) else 0.0
+	porch_light.light_energy = glow_f * 2.8
+	bench_light.light_energy = glow_f * 1.8
+	scooter_spot.light_energy = 4.0 if (ride_mode == RideMode.SCOOTER and glow_f > 0.25) else 0.0
 	if force:
 		_refresh_held_tool_mesh()
 
