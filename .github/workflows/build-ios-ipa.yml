@@ -35,7 +35,9 @@ jobs:
         run: |
           mkdir -p build/ios
           "$GODOT_BIN" --headless --path . --import || true
-          "$GODOT_BIN" --headless --path . --export-release "iOS" "$PWD/build/ios/SummerCourtyard3D.xcodeproj"
+          "$GODOT_BIN" --headless --path . --export-release "iOS" "$PWD/build/ios/SummerCourtyard3D.xcodeproj" || true
+          test -d build/ios/SummerCourtyard3D.xcodeproj
+          test -f build/ios/SummerCourtyard3D.pck
           ls -la build/ios
 
       - name: Compile Unsigned arm64 .app and Package .ipa via Xcode
