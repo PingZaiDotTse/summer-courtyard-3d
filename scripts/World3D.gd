@@ -66,6 +66,8 @@ var walk_phase: float = 0.0
 var action_timer: float = 0.0
 var jump_y: float = 0.0
 var jump_vel: float = 0.0
+var _step_idx: int = 0
+var _oar_audio_acc: float = 0.0
 
 # Vehicles & Dynamic World Objects
 var scooter_node: Node3D
@@ -1222,19 +1224,20 @@ func perform_primary_action() -> void:
 		var qty := chicken_eggs_ready
 		chicken_eggs_ready = 0
 		GameState.add_item("egg", qty)
-		SoundSynth.play_chime()
+		SoundSynth.play_rooster()
 		GameState.toast_requested.emit("拾起了 %d 枚热乎乎的【土鸡蛋】！" % qty)
 	elif kind == "duck_egg":
 		var qty := duck_eggs_ready
 		duck_eggs_ready = 0
 		GameState.add_item("duck_egg", qty)
-		SoundSynth.play_splash()
+		SoundSynth.play_duck()
 		GameState.toast_requested.emit("在柳岸苇丛捡到了 %d 枚【青壳鸭蛋】！" % qty)
 	elif kind == "npc":
 		_interact_npc(_current_target["data"])
 	elif kind == "farmhouse":
 		GameState.advance_day()
 		GameState.time_hours = 7.0
+		SoundSynth.play_harvest()
 		GameState.toast_requested.emit("在白墙黛瓦老屋美美睡了一觉，晨雾初散、体力全满！")
 
 func _interact_plot(idx: int) -> void:
@@ -1246,7 +1249,7 @@ func _interact_plot(idx: int) -> void:
 		st["progress"] = 0.0
 		st["watered"] = false
 		GameState.add_item(crop_id, 2)
-		SoundSynth.play_chime()
+		SoundSynth.play_harvest()
 		GameState.toast_requested.emit("收获了 2 份新鲜「%s」！" % GameState.get_item_name(crop_id))
 		GameState.save_game()
 		return
@@ -1290,6 +1293,7 @@ func _interact_cat() -> void:
 		GameState.consume_item("dried_fish", 1)
 		GameState.cat_affection += 12
 		GameState.add_coins(48)
+		SoundSynth.play_coin()
 		GameState.toast_requested.emit("小白美滋滋吃掉了咸香腊鱼干！亲密度 +12，蹭蹭你并叼来 48 铜钱！")
 	else:
 		GameState.cat_affection += 3
@@ -1301,6 +1305,7 @@ func _interact_cat() -> void:
 		GameState.toast_requested.emit(quotes[randi() % quotes.size()])
 		if randf() < 0.4:
 			GameState.add_coins(15)
+			SoundSynth.play_coin()
 	GameState.save_game()
 
 func _interact_table() -> void:
@@ -1309,7 +1314,7 @@ func _interact_table() -> void:
 		if GameState.get_item_count(did) > 0:
 			GameState.consume_item(did, 1)
 			GameState.restore_stamina(float(dish["energy"]))
-			SoundSynth.play_chime()
+			SoundSynth.play_harvest()
 			GameState.toast_requested.emit("坐在石凳上享用了「%s」，精神满满！" % String(dish["name"]))
 			return
 	GameState.restore_stamina(20.0)
@@ -1325,7 +1330,7 @@ func _interact_drying() -> void:
 			sl["output"] = ""
 			sl["progress"] = 0.0
 			GameState.add_item(out_id, 1)
-			SoundSynth.play_chime()
+			SoundSynth.play_harvest()
 			GameState.toast_requested.emit("收下了晒得金黄喷香的「%s」！" % GameState.get_item_name(out_id))
 			GameState.save_game()
 			return
@@ -1334,12 +1339,12 @@ func _interact_drying() -> void:
 		if String(sl["item"]) == "":
 			if GameState.consume_item("carp", 1):
 				sl["item"] = "carp"; sl["output"] = "dried_fish"; sl["progress"] = 0.06
-				SoundSynth.play_chime()
+				SoundSynth.play_ui_tap()
 				GameState.toast_requested.emit("把活鲫鱼摊上了竹匾，晒成小白最爱的咸香腊鱼干！")
 				return
 			elif GameState.consume_item("cabbage", 1):
 				sl["item"] = "cabbage"; sl["output"] = "preserved_greens"; sl["progress"] = 0.06
-				SoundSynth.play_chime()
+				SoundSynth.play_ui_tap()
 				GameState.toast_requested.emit("把大白菜摊上竹架日晒，准备晒成江南梅干菜！")
 				return
 			else:
@@ -1358,11 +1363,13 @@ func _interact_npc(nd: Dictionary) -> void:
 	if not completed and GameState.get_item_count(need_item) >= need_count:
 		GameState.consume_item(need_item, need_count)
 		GameState.complete_quest(qid, reward)
-		SoundSynth.play_chime()
+		SoundSynth.play_quest_done()
 		GameState.dialogue_requested.emit(npc_tag, String(nd["role"]), nd["done"], reward, qid)
 	elif completed:
+		SoundSynth.play_ui_tap()
 		GameState.dialogue_requested.emit(npc_tag, String(nd["role"]), nd["done"], 0, "")
 	else:
+		SoundSynth.play_ui_tap()
 		GameState.dialogue_requested.emit(npc_tag, String(nd["role"]), nd["intro"], 0, "")
 
 func _spawn_wake_ring(pos: Vector3) -> void:
@@ -1418,17 +1425,28 @@ func _update_player_and_animation(delta: float) -> void:
 	var cam_fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw)).normalized()
 	var cam_right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)).normalized()
 	var move_dir := (cam_right * inp.x - cam_fwd * inp.y)
-	var moving := move_dir.length() > 0.06
+	var move_mag := clampf(move_dir.length(), 0.0, 1.0)
+	var moving := move_mag > 0.06
 	if moving:
 		move_dir = move_dir.normalized()
 
-	# Jump physics
+	# Jump physics + landing footstep foley
+	var was_in_air := jump_y > 0.02
 	if jump_y > 0.0 or jump_vel > 0.0:
 		jump_vel -= 15.5 * delta
 		jump_y += jump_vel * delta
 		if jump_y <= 0.0:
 			jump_y = 0.0
 			jump_vel = 0.0
+			if was_in_air and ride_mode == RideMode.ON_FOOT:
+				var ppx := player_root.position.x
+				var ppz := player_root.position.z
+				var gh := get_terrain_height(ppx, ppz)
+				var on_st := _get_terrain_splat(ppx, ppz, gh).r > 0.35
+				SoundSynth.play_step(on_st)
+
+	# Drive continuous electric scooter motor sound smoothly with speed
+	SoundSynth.set_scooter_engine(ride_mode == RideMode.SCOOTER, move_mag if moving else 0.0)
 
 	var spd := 4.4 if ride_mode == RideMode.ON_FOOT else (9.6 if ride_mode == RideMode.SCOOTER else 4.8)
 	if moving:
@@ -1452,6 +1470,10 @@ func _update_player_and_animation(delta: float) -> void:
 			if _wake_acc > 0.35:
 				_wake_acc = 0.0
 				_spawn_wake_ring(player_root.position)
+			_oar_audio_acc += delta
+			if _oar_audio_acc >= 1.15:
+				_oar_audio_acc = 0.0
+				SoundSynth.play_splash()
 		else:
 			if not _is_blocked_on_land(cand_x, cand_z):
 				player_root.position.x = cand_x
@@ -1461,8 +1483,20 @@ func _update_player_and_animation(delta: float) -> void:
 			elif not _is_blocked_on_land(player_root.position.x, cand_z):
 				player_root.position.z = cand_z
 		walk_phase += delta * (11.0 if ride_mode == RideMode.ON_FOOT else 7.0)
+		if ride_mode == RideMode.ON_FOOT and jump_y <= 0.02:
+			var cur_step := int(floor(walk_phase / PI))
+			if cur_step != _step_idx:
+				_step_idx = cur_step
+				var px_s := player_root.position.x
+				var pz_s := player_root.position.z
+				var gh_s := get_terrain_height(px_s, pz_s)
+				var on_dock_or_bridge := (px_s >= 5.6 and px_s <= 9.6 and absf(pz_s + 0.4) <= 1.25) or (px_s >= -6.2 and px_s <= 2.4 and absf(pz_s + 22.2) <= 1.6)
+				var on_stone := on_dock_or_bridge or (_get_terrain_splat(px_s, pz_s, gh_s).r > 0.35)
+				SoundSynth.play_step(on_stone)
 	else:
 		walk_phase = lerpf(walk_phase, 0.0, delta * 8.0)
+		_step_idx = 0
+		_oar_audio_acc = 0.55
 
 	# Ground / dock / bridge / water surface snap
 	if ride_mode == RideMode.BOAT:

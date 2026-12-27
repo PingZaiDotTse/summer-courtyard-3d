@@ -138,13 +138,17 @@ func open_fishing(from_boat: bool) -> void:
 	cancel_btn.text = "收竿离开"
 	cancel_btn.custom_minimum_size = Vector2(110.0, 56.0)
 	_style_btn(cancel_btn, Color(0.95, 0.91, 0.82), Color(0.28, 0.18, 0.10), 18)
-	cancel_btn.pressed.connect(_close_all)
+	cancel_btn.pressed.connect(func():
+		SoundSynth.play_ui_tap()
+		_close_all()
+	)
 	row.add_child(cancel_btn)
 
 func open_cooking() -> void:
 	_clear_content()
 	_mode = "cooking_pick"
 	visible = true
+	SoundSynth.play_ui_tap()
 
 	var title := Label.new()
 	title.text = "农家土灶 · 挑选今日拿手菜"
@@ -184,7 +188,10 @@ func open_cooking() -> void:
 	close_btn.custom_minimum_size = Vector2(140.0, 42.0)
 	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_style_btn(close_btn, Color(0.95, 0.91, 0.82), Color(0.28, 0.18, 0.10), 14)
-	close_btn.pressed.connect(_close_all)
+	close_btn.pressed.connect(func():
+		SoundSynth.play_ui_tap()
+		_close_all()
+	)
 	_content.add_child(close_btn)
 
 func _start_wok_minigame(recipe: Dictionary) -> void:
@@ -243,7 +250,10 @@ func _on_wok_toss() -> void:
 					GameState.table_dishes.pop_back()
 			var bonus := 30 if _cook_misses == 0 else 10
 			GameState.add_coins(bonus)
-			SoundSynth.play_chime()
+			if _cook_misses == 0:
+				SoundSynth.play_quest_done()
+			else:
+				SoundSynth.play_harvest()
 			var rank := "绝佳火候" if _cook_misses == 0 else "喷香出锅"
 			GameState.toast_requested.emit("★ %s！端上了「%s」并摆上院中石桌（厨艺赏 %d 铜钱）" % [rank, String(_cook_recipe["name"]), bonus])
 			GameState.save_game()
@@ -266,7 +276,7 @@ func _process(delta: float) -> void:
 			_fish_wait_timer -= delta
 			if _fish_wait_timer <= 0.0:
 				_fish_phase = "reel"
-				SoundSynth.play_splash()
+				SoundSynth.play_fish_bite()
 				_fish_status_lbl.text = "★ 鱼咬钩了！长按按钮或空格让绿条框住小鱼！"
 		elif _fish_phase == "reel":
 			# Wild fish AI darting
@@ -331,7 +341,7 @@ func _finish_fishing(success: bool) -> void:
 		elif roll > 0.32:
 			catch_id = "shrimp"
 		GameState.add_item(catch_id, 1)
-		SoundSynth.play_chime()
+		SoundSynth.play_harvest()
 		GameState.toast_requested.emit("★ 提竿成功！钓起了一条活蹦乱跳的「%s」！" % GameState.get_item_name(catch_id))
 		GameState.save_game()
 	else:

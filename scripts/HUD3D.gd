@@ -8,6 +8,7 @@ var _stamina_bar: ProgressBar
 var _prompt_pill: Label
 var _action_btn: Button
 var _jump_btn: Button
+var _audio_btn: Button
 var _toast_lbl: Label
 var _toast_timer: float = 0.0
 var _tool_buttons: Array[Button] = []
@@ -129,11 +130,23 @@ func _build_top_bar() -> void:
 	for sp in specs:
 		var b := Button.new()
 		b.text = String(sp[0])
-		b.custom_minimum_size = Vector2(76.0, 40.0)
-		b.add_theme_font_size_override("font_size", 14)
+		b.custom_minimum_size = Vector2(68.0, 40.0)
+		b.add_theme_font_size_override("font_size", 13)
 		_style_btn(b, Color(0.99, 0.96, 0.89, 0.90), Color(0.26, 0.17, 0.10), 18)
-		b.pressed.connect(sp[1])
+		var cb: Callable = sp[1]
+		b.pressed.connect(func():
+			SoundSynth.play_ui_tap()
+			cb.call()
+		)
 		top.add_child(b)
+
+	_audio_btn = Button.new()
+	_audio_btn.text = SoundSynth.get_mode_label()
+	_audio_btn.custom_minimum_size = Vector2(68.0, 40.0)
+	_audio_btn.add_theme_font_size_override("font_size", 13)
+	_style_btn(_audio_btn, Color(0.99, 0.96, 0.89, 0.90), Color(0.20, 0.48, 0.30), 18)
+	_audio_btn.pressed.connect(_on_audio_clicked)
+	top.add_child(_audio_btn)
 
 	_toast_lbl = Label.new()
 	_toast_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
@@ -147,9 +160,15 @@ func _build_top_bar() -> void:
 	_toast_lbl.add_theme_constant_override("outline_size", 7)
 	add_child(_toast_lbl)
 
+func _on_audio_clicked() -> void:
+	var msg := SoundSynth.cycle_audio_mode()
+	if _audio_btn:
+		_audio_btn.text = SoundSynth.get_mode_label()
+	_show_toast(msg)
+
 func _on_save_clicked() -> void:
 	GameState.save_game()
-	SoundSynth.play_chime()
+	SoundSynth.play_harvest()
 	_show_toast("已将 3D 小院进度保存至本地存档！")
 
 func _build_bottom_controls() -> void:
@@ -186,6 +205,7 @@ func _build_bottom_controls() -> void:
 		tb.add_theme_font_size_override("font_size", 15)
 		var tid := int(td[0])
 		tb.pressed.connect(func():
+			SoundSynth.play_ui_tap()
 			GameState.active_tool = tid
 			_refresh_tool_buttons()
 			world._refresh_held_tool_mesh()
@@ -312,6 +332,7 @@ func _open_dialogue(npc_name: String, npc_role: String, lines: Array, reward_coi
 	_dialogue_panel.visible = true
 
 func _advance_dialogue() -> void:
+	SoundSynth.play_ui_tap()
 	_dlg_idx += 1
 	if _dlg_idx >= _dlg_lines.size():
 		_dialogue_panel.visible = false
@@ -345,7 +366,10 @@ func _build_bag_drawer() -> void:
 	var close_b := Button.new()
 	close_b.text = "关闭"
 	_style_btn(close_b, Color(0.92, 0.87, 0.76), Color(0.26, 0.17, 0.10), 12)
-	close_b.pressed.connect(func(): _bag_panel.visible = false)
+	close_b.pressed.connect(func():
+		SoundSynth.play_ui_tap()
+		_bag_panel.visible = false
+	)
 	head.add_child(close_b)
 
 	var sc := ScrollContainer.new()
@@ -382,6 +406,7 @@ func _rebuild_bag() -> void:
 		var picked := sid == GameState.selected_seed
 		_style_btn(b, Color(0.24, 0.58, 0.36) if picked else Color(0.96, 0.93, 0.85), Color(1.0, 0.98, 0.92) if picked else Color(0.26, 0.17, 0.10), 12)
 		b.pressed.connect(func():
+			SoundSynth.play_ui_tap()
 			GameState.selected_seed = sid
 			GameState.active_tool = GameState.ToolType.SEEDS
 			_refresh_tool_buttons()
@@ -416,7 +441,7 @@ func _rebuild_bag() -> void:
 		sell_b.pressed.connect(func():
 			if GameState.consume_item(item_id, 1):
 				GameState.add_coins(price)
-				SoundSynth.play_chime()
+				SoundSynth.play_coin()
 				_rebuild_bag()
 		)
 		row.add_child(sell_b)

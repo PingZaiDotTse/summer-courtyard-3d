@@ -79,7 +79,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="ios-v3.0-${{ github.run_number }}"
+          TAG="ios-v3.1-${{ github.run_number }}"
           gh release create "$TAG" build/SummerCourtyard3D-unsigned.ipa \
-            --title "盛夏小院 3D 手绘贴图重制版 iOS 未签名安装包 (v3.0 #${{ github.run_number }})" \
-            --notes "彻底弃用 2D 底图与纯色灰模！采用 27 组 Blender 4.0 立体建模 GLB + 34 张手绘水彩 PBR/法线贴图与风吹植被卡片 + 124m×124m 立体江南山谷地形 + 360° 自由环视镜头 + 实时阴影与四季昼夜光影。由 Godot 4.8 + macOS 26 Xcode 26 编译生成的真机 arm64 未签名 IPA。"
+            --title "盛夏小院 3D 视听升级版 iOS 未签名安装包 (v3.1 #${{ github.run_number }})" \
+            --notes "v3.1 治愈系原声配乐与拟真田园音效重制！新增 3 首吉卜力江南风室内乐昼夜自适应无缝循环 BGM（白昼《盛夏青瓦》钢琴/吉他/长笛/古筝、黄昏《荷塘晚风》大提琴/竖琴/陶笛、星夜《萤火虫之夜》3/4 拍八音盒钢片琴摇篮曲）、3 套立体声田园自然环境音（夏蝉鸟鸣微风、夏夜蟋蟀蛙声、江南瓦檐细雨）、16 组多声道拟真交互音效（青石板/草地脚步声、小电驴随速变频电机与双响喇叭、摇橹水花、鱼咬钩水泡、土灶铁锅滋啦颠勺、小白奶猫喵叫、鸡鸣鸭叫、收获竖琴与委托达成礼乐）及顶部「♪ 音乐/仅效/静音」一键切换。完整保留 v3.0 立体手绘 3D 建模贴图画质与真机 arm64 原生性能。"
