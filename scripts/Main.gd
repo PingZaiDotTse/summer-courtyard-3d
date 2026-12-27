@@ -1,12 +1,12 @@
-extends Node2D
+extends Node3D
 
-var world: HD2DWorld
-var hud: HD2DHUD
+var world: CourtyardWorld3D
+var hud: HUD3D
 
 func _ready() -> void:
-	world = HD2DWorld.new()
+	world = CourtyardWorld3D.new()
 	add_child(world)
 
-	hud = HD2DHUD.new()
+	hud = HUD3D.new()
 	add_child(hud)
 	hud.setup(world)

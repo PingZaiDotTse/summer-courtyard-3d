@@ -6,7 +6,7 @@ config_version=5
 [application]
 
 config/name="盛夏小院"
-config/description="HD-2D 吉卜力手绘水彩风江南农家小院单机手游：自由漫步、种菜浇水、骑小电驴、划木船、钓鱼炒菜、撸白猫养鸡鹅、四季光影与乡邻物语"
+config/description="吉卜力 / 动物森友会风格手绘贴图 3D 江南农家小院单机手游：Blender 立体建模与法线贴图、360° 自由转视角、实时阴影、骑小电驴、划木船、种菜钓鱼炒菜与四季昼夜"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.8", "Mobile")
 config/icon="res://icon.svg"
