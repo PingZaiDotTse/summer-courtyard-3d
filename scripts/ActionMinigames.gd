@@ -65,6 +65,29 @@ func _clear_content() -> void:
 	for c in _content.get_children():
 		c.queue_free()
 
+func _make_pill(bg: Color, border: Color, radius: int = 16, pad: int = 8) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(radius)
+	sb.set_content_margin_all(pad)
+	return sb
+
+func _style_btn(b: Button, bg: Color, fg: Color, radius: int = 16) -> void:
+	var normal := _make_pill(bg, Color(0.54, 0.38, 0.22, 0.65), radius, 8)
+	var pressed := _make_pill(bg.darkened(0.10), Color(0.42, 0.28, 0.14, 0.85), radius, 8)
+	var disabled := _make_pill(Color(0.91, 0.88, 0.80, 0.75), Color(0.65, 0.56, 0.44, 0.45), radius, 8)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", normal)
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.add_theme_stylebox_override("disabled", disabled)
+	b.add_theme_color_override("font_color", fg)
+	b.add_theme_color_override("font_hover_color", fg)
+	b.add_theme_color_override("font_pressed_color", fg)
+	b.add_theme_color_override("font_disabled_color", Color(0.55, 0.46, 0.36, 0.85))
+	b.add_theme_font_size_override("font_size", 16)
+
 func open_fishing(from_boat: bool) -> void:
 	_clear_content()
 	_mode = "fishing"
@@ -80,7 +103,7 @@ func open_fishing(from_boat: bool) -> void:
 	visible = true
 
 	var title := Label.new()
-	title.text = "🎣 荷塘泛舟垂钓" if from_boat else "🎣 木栈道甩竿钓鱼"
+	title.text = "荷塘泛舟垂钓" if from_boat else "木栈道甩竿钓鱼"
 	title.add_theme_font_size_override("font_size", 24)
 	title.add_theme_color_override("font_color", Color(0.24, 0.16, 0.10))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -106,6 +129,7 @@ func open_fishing(from_boat: bool) -> void:
 	_fish_btn = Button.new()
 	_fish_btn.text = "长按拉竿收线"
 	_fish_btn.custom_minimum_size = Vector2(210.0, 56.0)
+	_style_btn(_fish_btn, Color(0.23, 0.57, 0.35), Color(1.0, 0.98, 0.92), 18)
 	_fish_btn.button_down.connect(func(): _reel_held = true)
 	_fish_btn.button_up.connect(func(): _reel_held = false)
 	row.add_child(_fish_btn)
@@ -113,6 +137,7 @@ func open_fishing(from_boat: bool) -> void:
 	var cancel_btn := Button.new()
 	cancel_btn.text = "收竿离开"
 	cancel_btn.custom_minimum_size = Vector2(110.0, 56.0)
+	_style_btn(cancel_btn, Color(0.95, 0.91, 0.82), Color(0.28, 0.18, 0.10), 18)
 	cancel_btn.pressed.connect(_close_all)
 	row.add_child(cancel_btn)
 
@@ -122,7 +147,7 @@ func open_cooking() -> void:
 	visible = true
 
 	var title := Label.new()
-	title.text = "🔥 农家土灶 · 挑选今日拿手菜"
+	title.text = "农家土灶 · 挑选今日拿手菜"
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color(0.28, 0.16, 0.08))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -150,12 +175,15 @@ func open_cooking() -> void:
 		btn.text = "%s  （%s）" % [String(recipe["name"]), " · ".join(ing_parts)]
 		btn.custom_minimum_size = Vector2(380.0, 44.0)
 		btn.disabled = not can_cook
+		_style_btn(btn, Color(0.24, 0.56, 0.35), Color(1.0, 0.98, 0.92), 14)
 		btn.pressed.connect(func(): _start_wok_minigame(recipe))
 		_content.add_child(btn)
 
 	var close_btn := Button.new()
 	close_btn.text = "离开灶台"
 	close_btn.custom_minimum_size = Vector2(140.0, 42.0)
+	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_style_btn(close_btn, Color(0.95, 0.91, 0.82), Color(0.28, 0.18, 0.10), 14)
 	close_btn.pressed.connect(_close_all)
 	_content.add_child(close_btn)
 
@@ -174,7 +202,7 @@ func _start_wok_minigame(recipe: Dictionary) -> void:
 	SoundSynth.play_sizzle()
 
 	var title := Label.new()
-	title.text = "🍳 正在生火烹饪「%s」" % String(recipe["name"])
+	title.text = "正在生火烹饪「%s」" % String(recipe["name"])
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color(0.32, 0.16, 0.08))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -193,8 +221,10 @@ func _start_wok_minigame(recipe: Dictionary) -> void:
 	_content.add_child(_cook_draw_box)
 
 	var toss_btn := Button.new()
-	toss_btn.text = "🔥 颠勺翻炒！"
+	toss_btn.text = "颠勺翻炒！"
 	toss_btn.custom_minimum_size = Vector2(240.0, 58.0)
+	toss_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_style_btn(toss_btn, Color(0.86, 0.42, 0.16), Color(1.0, 0.98, 0.92), 18)
 	toss_btn.pressed.connect(_on_wok_toss)
 	_content.add_child(toss_btn)
 
@@ -215,7 +245,7 @@ func _on_wok_toss() -> void:
 			GameState.add_coins(bonus)
 			SoundSynth.play_chime()
 			var rank := "绝佳火候" if _cook_misses == 0 else "喷香出锅"
-			GameState.toast_requested.emit("🍲 %s！端上了「%s」并摆上院中石桌（厨艺赏 🪙%d）" % [rank, String(_cook_recipe["name"]), bonus])
+			GameState.toast_requested.emit("★ %s！端上了「%s」并摆上院中石桌（厨艺赏 %d 铜钱）" % [rank, String(_cook_recipe["name"]), bonus])
 			GameState.save_game()
 			visible = false
 			_mode = ""
@@ -237,7 +267,7 @@ func _process(delta: float) -> void:
 			if _fish_wait_timer <= 0.0:
 				_fish_phase = "reel"
 				SoundSynth.play_splash()
-				_fish_status_lbl.text = "⚡ 鱼咬钩了！长按按钮或空格让绿条框住小鱼！"
+				_fish_status_lbl.text = "★ 鱼咬钩了！长按按钮或空格让绿条框住小鱼！"
 		elif _fish_phase == "reel":
 			# Wild fish AI darting
 			_fish_target_timer -= delta
@@ -302,7 +332,7 @@ func _finish_fishing(success: bool) -> void:
 			catch_id = "shrimp"
 		GameState.add_item(catch_id, 1)
 		SoundSynth.play_chime()
-		GameState.toast_requested.emit("🎉 提竿成功！钓起了一条活蹦乱跳的「%s」！" % GameState.get_item_name(catch_id))
+		GameState.toast_requested.emit("★ 提竿成功！钓起了一条活蹦乱跳的「%s」！" % GameState.get_item_name(catch_id))
 		GameState.save_game()
 	else:
 		SoundSynth.play_splash()

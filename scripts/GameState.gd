@@ -14,7 +14,7 @@ enum ToolType {
 	FISHING_ROD
 }
 
-const SAVE_PATH := "user://courtyard_3d_save.json"
+const SAVE_PATH := "user://courtyard_hd2d_save.json"
 
 const SEASON_NAMES: Array[String] = ["春·青芽", "夏·蝉鸣", "秋·稻浪", "冬·暖灶"]
 const TOOL_NAMES: Dictionary = {
@@ -69,13 +69,13 @@ var coins: int = 220
 var stamina: float = 100.0
 var max_stamina: float = 100.0
 var day_count: int = 1
-var season_idx: int = 1 # Start in lush Summer (夏·蝉鸣) matching the reference painting!
+var season_idx: int = 1 # Start in lush Summer (夏·蝉鸣)
 var time_hours: float = 14.2 # Sunlit summer afternoon
 var time_paused: bool = false
 var weather: String = "sunny" # sunny / rain
 var active_tool: int = ToolType.HAND
 var selected_seed: String = "bokchoy"
-var cat_affection: int = 10
+var cat_affection: int = 12
 var story_chapter: int = 1
 var completed_quests: Array = []
 
@@ -91,22 +91,30 @@ var inventory: Dictionary = {
 
 var table_dishes: Array = ["chilled_watermelon"]
 var drying_slots: Array = [
-	{"item": "carp", "output": "dried_fish", "progress": 0.72},
+	{"item": "carp", "output": "dried_fish", "progress": 0.78},
 	{"item": "", "output": "", "progress": 0.0},
 	{"item": "", "output": "", "progress": 0.0}
 ]
 
 var plot_states: Array = [
 	{"tilled": true, "crop": "bokchoy", "progress": 1.0, "watered": true},
-	{"tilled": true, "crop": "eggplant", "progress": 0.65, "watered": false},
-	{"tilled": true, "crop": "watermelon", "progress": 0.45, "watered": true},
+	{"tilled": true, "crop": "eggplant", "progress": 0.72, "watered": false},
+	{"tilled": true, "crop": "watermelon", "progress": 0.55, "watered": true},
+	{"tilled": true, "crop": "tomato", "progress": 1.0, "watered": true},
+	{"tilled": true, "crop": "cabbage", "progress": 0.85, "watered": true},
+	{"tilled": true, "crop": "scallion", "progress": 0.45, "watered": false},
 	{"tilled": true, "crop": "", "progress": 0.0, "watered": false},
-	{"tilled": false, "crop": "", "progress": 0.0, "watered": false},
 	{"tilled": false, "crop": "", "progress": 0.0, "watered": false}
 ]
 
 func _ready() -> void:
 	load_game()
+	var ph := OS.get_environment("PREVIEW_HOUR")
+	if ph != "":
+		time_hours = float(ph)
+	var ps := OS.get_environment("PREVIEW_SEASON")
+	if ps != "":
+		season_idx = int(ps) % 4
 
 func _process(delta: float) -> void:
 	if not time_paused:
@@ -171,7 +179,7 @@ func toggle_weather() -> void:
 		if season_idx == 3:
 			toast_requested.emit("院子里飘起了细碎冬雪，农舍暖炉最惬意")
 		else:
-			toast_requested.emit("飘起清爽阵雨，6 块菜畦自动浇湿了！")
+			toast_requested.emit("飘起清爽阵雨，8 块菜畦自动浇湿了！")
 	else:
 		toast_requested.emit("云开雾散，温暖阳光洒满小院")
 	state_changed.emit()
@@ -294,5 +302,5 @@ func load_game() -> void:
 		table_dishes = parsed["table_dishes"]
 	if parsed.has("drying_slots") and typeof(parsed["drying_slots"]) == TYPE_ARRAY and parsed["drying_slots"].size() == 3:
 		drying_slots = parsed["drying_slots"]
-	if parsed.has("plot_states") and typeof(parsed["plot_states"]) == TYPE_ARRAY and parsed["plot_states"].size() == 6:
+	if parsed.has("plot_states") and typeof(parsed["plot_states"]) == TYPE_ARRAY and parsed["plot_states"].size() == 8:
 		plot_states = parsed["plot_states"]
