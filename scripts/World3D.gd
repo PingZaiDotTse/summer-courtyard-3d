@@ -113,7 +113,7 @@ var obstacles: Array[Vector3] = [
 ]
 
 func _ready() -> void:
-	ui_font = load("res://assets/fonts/chinese_ui.ttc")
+	ui_font = load("res://assets/fonts/chinese_ui.otf")
 	for p in ["npc_grandma.png", "npc_postman.png", "npc_painter.png"]:
 		portrait_tex[p] = load("res://assets/portraits/" + p)
 

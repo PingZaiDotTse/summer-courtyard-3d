@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://dnvyg18brxl7u"
-path="res://.godot/imported/chinese_ui.ttc-8546542279cc86dd639569cfdde6fc65.fontdata"
+uid="uid://vverxfew5im0"
+path="res://.godot/imported/chinese_ui.otf-6fdb5a4112f4a17f0cc6503ea5a564d7.fontdata"
 
 [deps]
 
-source_file="res://assets/fonts/chinese_ui.ttc"
-dest_files=["res://.godot/imported/chinese_ui.ttc-8546542279cc86dd639569cfdde6fc65.fontdata"]
+source_file="res://assets/fonts/chinese_ui.otf"
+dest_files=["res://.godot/imported/chinese_ui.otf-6fdb5a4112f4a17f0cc6503ea5a564d7.fontdata"]
 
 [params]
 

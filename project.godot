@@ -18,7 +18,7 @@ SoundSynth="*res://scripts/SoundSynth.gd"
 
 [gui]
 
-theme/custom_font="res://assets/fonts/chinese_ui.ttc"
+theme/custom_font="res://assets/fonts/chinese_ui.otf"
 
 [display]
 
