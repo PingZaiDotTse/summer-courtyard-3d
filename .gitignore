@@ -1,0 +1,6 @@
+.godot/
+build/
+*.apk
+*.apk.idsig
+*.ipa
+.DS_Store

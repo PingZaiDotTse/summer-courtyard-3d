@@ -1,0 +1,82 @@
+name: Build Unsigned iOS IPA (Godot 4.8)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.8 (Apple Silicon) and iOS Export Templates
+        run: |
+          mkdir -p /tmp/godot_bin "$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
+          curl -fL --retry 3 -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot_bin
+          GODOT_BIN=$(find /tmp/godot_bin -path "*/Contents/MacOS/Godot" -type f | head -n 1)
+          chmod +x "$GODOT_BIN"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          "$GODOT_BIN" --version
+
+          curl -fL --retry 3 -o /tmp/templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          unzip -q /tmp/templates.tpz "templates/ios.zip" -d /tmp/tpl
+          mv /tmp/tpl/templates/ios.zip "$HOME/Library/Application Support/Godot/export_templates/4.8.stable/"
+          echo "4.8.stable" > "$HOME/Library/Application Support/Godot/export_templates/4.8.stable/version.txt"
+          rm -rf /tmp/godot.zip /tmp/templates.tpz /tmp/tpl
+
+      - name: Export iOS Xcode Project via Godot 4.8
+        run: |
+          mkdir -p build/ios
+          "$GODOT_BIN" --headless --path . --import || true
+          "$GODOT_BIN" --headless --path . --export-release "iOS" "$PWD/build/ios/SummerCourtyard3D.xcodeproj"
+          ls -la build/ios
+
+      - name: Compile Unsigned arm64 .app and Package .ipa via Xcode
+        run: |
+          mkdir -p build/ios_out build/Payload
+          xcodebuild \
+            -project build/ios/SummerCourtyard3D.xcodeproj \
+            -scheme "SummerCourtyard3D" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/ios_out" \
+            build
+
+          ls -la "$PWD/build/ios_out"
+          cp -R "$PWD/build/ios_out/SummerCourtyard3D.app" build/Payload/
+          # Verify real arm64 Mach-O executable and embedded .pck exist inside .app
+          file build/Payload/SummerCourtyard3D.app/SummerCourtyard3D
+          ls -lh build/Payload/SummerCourtyard3D.app/SummerCourtyard3D.pck
+          (cd build && zip -qr SummerCourtyard3D-unsigned.ipa Payload)
+          ls -lh build/SummerCourtyard3D-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SummerCourtyard3D-unsigned-ipa
+          path: build/SummerCourtyard3D-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish Direct Download Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="ios-v1.0-${{ github.run_number }}"
+          gh release create "$TAG" build/SummerCourtyard3D-unsigned.ipa \
+            --title "盛夏小院 3D iOS 未签名安装包 (#${{ github.run_number }})" \
+            --notes "Godot 4.8 + macos-15 Xcode 编译生成的真机 arm64 未签名 IPA，可使用巨魔 TrollStore / AltStore / SideStore / Sideloadly / 轻松签 / 爱思助手自签安装。"
