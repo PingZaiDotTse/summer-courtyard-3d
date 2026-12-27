@@ -1,69 +1,75 @@
 class_name TouchThumbstick
 extends Control
 
-signal joystick_changed(vec: Vector2)
+# Silky Floating Dynamic Thumbstick Display (driven by HUD3D's unified multi-touch router
+# so touch and emulated-mouse NEVER conflict on iPhone/iPad!)
 
-var output: Vector2 = Vector2.ZERO
-var _touch_index: int = -1
-var _base_center: Vector2 = Vector2(100.0, 100.0)
-var _knob_offset: Vector2 = Vector2.ZERO
-const MAX_RADIUS := 68.0
+const MAX_RADIUS := 66.0
+
+var active: bool = false
+var center_pos: Vector2 = Vector2(124.0, 560.0)
+var idle_pos: Vector2 = Vector2(124.0, 560.0)
+var knob_offset: Vector2 = Vector2.ZERO
+var _vis_alpha: float = 0.42
 
 func _ready() -> void:
-	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(210.0, 210.0)
-	_base_center = Vector2(105.0, 105.0)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-func _gui_input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch:
-		var ev := event as InputEventScreenTouch
-		if ev.pressed and _touch_index == -1:
-			_touch_index = ev.index
-			_update_knob(ev.position)
-			accept_event()
-		elif not ev.pressed and ev.index == _touch_index:
-			_reset_stick()
-			accept_event()
-	elif event is InputEventScreenDrag:
-		var ev := event as InputEventScreenDrag
-		if ev.index == _touch_index:
-			_update_knob(ev.position)
-			accept_event()
-	elif event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
-				_touch_index = 99
-				_update_knob(mb.position)
-			else:
-				_reset_stick()
-			accept_event()
-	elif event is InputEventMouseMotion and _touch_index == 99:
-		_update_knob((event as InputEventMouseMotion).position)
-		accept_event()
+func set_idle_anchor(pos: Vector2) -> void:
+	idle_pos = pos
+	if not active:
+		center_pos = idle_pos
+		queue_redraw()
 
-func _update_knob(local_pos: Vector2) -> void:
-	var diff := local_pos - _base_center
-	if diff.length() > MAX_RADIUS:
+func begin_floating(start_screen_pos: Vector2) -> void:
+	active = true
+	center_pos = start_screen_pos
+	knob_offset = Vector2.ZERO
+	queue_redraw()
+
+func update_drag(cur_screen_pos: Vector2) -> Vector2:
+	var diff := cur_screen_pos - center_pos
+	var dist := diff.length()
+	if dist > MAX_RADIUS:
+		# Softly let the floating base follow thumb if dragged far, like Genshin / Animal Crossing!
+		var pull := (dist - MAX_RADIUS) * 0.25
+		center_pos += diff.normalized() * pull
 		diff = diff.normalized() * MAX_RADIUS
-	_knob_offset = diff
-	output = diff / MAX_RADIUS
-	joystick_changed.emit(output)
+		dist = MAX_RADIUS
+	knob_offset = diff
+	queue_redraw()
+	var norm := dist / MAX_RADIUS
+	if norm < 0.08:
+		return Vector2.ZERO
+	# Smooth response curve for gentle strolling vs full running
+	var strength := clampf((norm - 0.08) / 0.92, 0.0, 1.0)
+	strength = lerpf(strength * strength, strength, 0.55)
+	return diff.normalized() * strength
+
+func end_floating() -> void:
+	active = false
+	knob_offset = Vector2.ZERO
+	center_pos = idle_pos
 	queue_redraw()
 
-func _reset_stick() -> void:
-	_touch_index = -1
-	_knob_offset = Vector2.ZERO
-	output = Vector2.ZERO
-	joystick_changed.emit(Vector2.ZERO)
-	queue_redraw()
+func _process(delta: float) -> void:
+	var tgt := 0.96 if active else 0.36
+	if absf(_vis_alpha - tgt) > 0.01:
+		_vis_alpha = lerpf(_vis_alpha, tgt, clampf(delta * 10.0, 0.0, 1.0))
+		queue_redraw()
 
 func _draw() -> void:
-	_base_center = size * 0.5
-	# Warm cream pastoral joystick ring
-	draw_circle(_base_center, MAX_RADIUS + 8.0, Color(0.18, 0.14, 0.09, 0.28))
-	draw_arc(_base_center, MAX_RADIUS + 6.0, 0.0, TAU, 48, Color(1.0, 0.97, 0.88, 0.65), 3.0, true)
-	# Inner thumb nub
-	var knob_pos := _base_center + _knob_offset
-	draw_circle(knob_pos, 29.0, Color(1.0, 0.97, 0.88, 0.86))
-	draw_arc(knob_pos, 29.0, 0.0, TAU, 32, Color(0.32, 0.58, 0.36, 0.92), 3.0, true)
+	var c := center_pos if active else idle_pos
+	var a := _vis_alpha
+	# Soft translucent frosted parchment ring
+	draw_circle(c, MAX_RADIUS + 4.0, Color(0.16, 0.14, 0.10, 0.22 * a))
+	draw_arc(c, MAX_RADIUS + 2.0, 0.0, TAU, 48, Color(1.0, 0.98, 0.90, 0.78 * a), 2.5, true)
+	# Direction subtle inner cross dots when idle
+	if not active:
+		for d in [Vector2(0, -34), Vector2(0, 34), Vector2(-34, 0), Vector2(34, 0)]:
+			draw_circle(c + d, 3.0, Color(1.0, 0.98, 0.90, 0.55 * a))
+	# Thumb nub
+	var knob := c + knob_offset
+	draw_circle(knob, 27.0, Color(1.0, 0.98, 0.92, 0.92 * a))
+	draw_arc(knob, 27.0, 0.0, TAU, 36, Color(0.24, 0.58, 0.36, 0.95 * a), 3.0, true)

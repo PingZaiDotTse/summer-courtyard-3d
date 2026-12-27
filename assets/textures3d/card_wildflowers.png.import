@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b5hs2lfegnkm6"
-path="res://.godot/imported/card_leaf_cluster.png-4084460161da6c2898146b22ee03d0fd.ctex"
+uid="uid://bgvyhjd8mgn5y"
+path="res://.godot/imported/card_wildflowers.png-9b8c5ee859bc451c09cefde69b2287eb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures3d/card_leaf_cluster.png"
-dest_files=["res://.godot/imported/card_leaf_cluster.png-4084460161da6c2898146b22ee03d0fd.ctex"]
+source_file="res://assets/textures3d/card_wildflowers.png"
+dest_files=["res://.godot/imported/card_wildflowers.png-9b8c5ee859bc451c09cefde69b2287eb.ctex"]
 
 [params]
 

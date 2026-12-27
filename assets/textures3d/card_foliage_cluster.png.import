@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b13mynoif1g0a"
-path="res://.godot/imported/card_cabbage_rosette.png-f16cd452d9bcad546a0338eab02181d2.ctex"
+uid="uid://c666qe2k6byer"
+path="res://.godot/imported/card_foliage_cluster.png-b5847d35a29212730f2b6ffbd66dddc2.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures3d/card_cabbage_rosette.png"
-dest_files=["res://.godot/imported/card_cabbage_rosette.png-f16cd452d9bcad546a0338eab02181d2.ctex"]
+source_file="res://assets/textures3d/card_foliage_cluster.png"
+dest_files=["res://.godot/imported/card_foliage_cluster.png-b5847d35a29212730f2b6ffbd66dddc2.ctex"]
 
 [params]
 

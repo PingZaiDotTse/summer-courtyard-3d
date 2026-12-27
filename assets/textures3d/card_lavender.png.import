@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cautlunw8k645"
-path="res://.godot/imported/card_lotus_flower.png-7dda4af39409761f378458dd66883e7e.ctex"
+uid="uid://5hujlf6h3meg"
+path="res://.godot/imported/card_lavender.png-6fdb1273dba312df3af79c5afe567f6c.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures3d/card_lotus_flower.png"
-dest_files=["res://.godot/imported/card_lotus_flower.png-7dda4af39409761f378458dd66883e7e.ctex"]
+source_file="res://assets/textures3d/card_lavender.png"
+dest_files=["res://.godot/imported/card_lavender.png-6fdb1273dba312df3af79c5afe567f6c.ctex"]
 
 [params]
 

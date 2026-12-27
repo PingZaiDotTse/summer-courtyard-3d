@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c153xgwnwlyf2"
-path="res://.godot/imported/card_wildflower.png-d9f606c0e2cf0defd9225982311d390f.ctex"
+uid="uid://bf2hhtv142khj"
+path="res://.godot/imported/card_lotus_bloom.png-acf6f92a5b9626fdf242ba96e73f2ca8.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures3d/card_wildflower.png"
-dest_files=["res://.godot/imported/card_wildflower.png-d9f606c0e2cf0defd9225982311d390f.ctex"]
+source_file="res://assets/textures3d/card_lotus_bloom.png"
+dest_files=["res://.godot/imported/card_lotus_bloom.png-acf6f92a5b9626fdf242ba96e73f2ca8.ctex"]
 
 [params]
 

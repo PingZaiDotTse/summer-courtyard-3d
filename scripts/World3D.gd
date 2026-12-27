@@ -1,7 +1,7 @@
 class_name CourtyardWorld3D
 extends Node3D
 
-signal prompt_updated(label_text: String, can_act: bool, mode_str: String)
+signal prompt_updated(label_text: String, can_act: bool, mode_str: String, short_btn: String)
 
 enum RideMode { ON_FOOT, SCOOTER, BOAT }
 
@@ -43,7 +43,7 @@ var bench_light: OmniLight3D
 var scooter_spot: SpotLight3D
 var water_mesh: MeshInstance3D
 
-# Hero & 360-degree Orbit Camera
+# Hero & Buttery-Smooth Damped 360-degree Orbit Camera
 var player_root: Node3D
 var hero_model: Node3D
 var hero_torso: Node3D
@@ -56,10 +56,13 @@ var held_tool_node: Node3D
 var cam_pivot: Node3D
 var camera: Camera3D
 
-var cam_yaw: float = -0.32
-var cam_pitch: float = -0.40
-var cam_dist: float = 14.8
-var cam_dist_target: float = 14.8
+# Cinematic Ghibli storybook default framing (shows courtyard, farmhouse, camphor, pond, paddies & clouds!)
+var cam_yaw: float = -0.22
+var cam_yaw_target: float = -0.22
+var cam_pitch: float = -0.20
+var cam_pitch_target: float = -0.20
+var cam_dist: float = 13.8
+var cam_dist_target: float = 13.8
 var ride_mode: int = RideMode.ON_FOOT
 var joy_input: Vector2 = Vector2.ZERO
 var walk_phase: float = 0.0
@@ -68,6 +71,14 @@ var jump_y: float = 0.0
 var jump_vel: float = 0.0
 var _step_idx: int = 0
 var _oar_audio_acc: float = 0.0
+
+# Tap-to-Walk & Tap-to-Interact Navigation State
+var _auto_walk_active: bool = false
+var _auto_walk_pos: Vector3 = Vector3.ZERO
+var _auto_interact_target: Dictionary = {}
+var _auto_walk_timeout: float = 0.0
+var tap_marker: MeshInstance3D
+var _tap_marker_age: float = 99.0
 
 # Vehicles & Dynamic World Objects
 var scooter_node: Node3D
@@ -94,9 +105,10 @@ var duck_egg_node: Node3D
 var _egg_acc: float = 0.0
 var _duck_acc: float = 0.0
 
-# Ambient 3D Particles (Fireflies, Rain/Snow/Petals, Boat Wake Ripples, Laundry Sway)
+# Ambient 3D Particles (Fireflies, Butterflies, Rain/Snow/Petals, Boat Wake Ripples, Laundry Sway)
 var laundry_items: Array[Node3D] = []
 var fireflies: Array[Dictionary] = []
+var butterflies: Array[Dictionary] = []
 var weather_flakes: Array[Dictionary] = []
 var wake_rings: Array[Dictionary] = []
 var wake_root: Node3D
@@ -104,14 +116,14 @@ var _wake_acc: float = 0.0
 var _anim_t: float = 0.0
 var _current_target: Dictionary = {}
 
-# Solid obstacle circles (x, z, radius) so player & scooter collide naturally with architecture!
+# Smooth sliding obstacle circles (x, z, radius) — snugger so walking never feels sticky!
 var obstacles: Array[Vector3] = [
-	Vector3(0.0, -9.4, 4.6),   # Main farmhouse body
-	Vector3(4.8, -9.2, 2.2),   # Kitchen wing
-	Vector3(-6.8, -6.4, 1.35), # Grand camphor trunk
-	Vector3(-0.6, 4.4, 1.15),  # Stone table
-	Vector3(-5.8, 0.8, 1.45),  # Drying pergola
-	Vector3(4.4, 3.8, 0.95),   # Stone bench
+	Vector3(0.0, -9.5, 4.35),  # Main farmhouse body
+	Vector3(4.8, -9.3, 2.05),  # Kitchen wing
+	Vector3(-6.8, -6.4, 1.15), # Grand camphor trunk
+	Vector3(-0.6, 4.4, 0.98),  # Stone table
+	Vector3(-5.8, 0.8, 1.25),  # Drying pergola
+	Vector3(4.4, 3.8, 0.82),   # Stone bench
 ]
 
 func _ready() -> void:
@@ -210,12 +222,13 @@ func get_terrain_height(x: float, z: float) -> float:
 		var cf := 1.0 - (creek_d / 3.6)
 		h = minf(h, -0.95 * cf * cf)
 
-	# 4. Gentle scenic rolling Jiangnan hills enclosing the far perimeter (r > 38m)
+	# 4. Gentle scenic rolling Jiangnan hills enclosing the far perimeter (keep north -Z low & open like photo-1.jpg so sky & cumulus clouds shine!)
 	var r := Vector2(x, z).length()
-	if r > 36.0:
-		var hf := clampf((r - 36.0) / 26.0, 0.0, 1.0)
+	if r > 38.0:
+		var hf := clampf((r - 38.0) / 24.0, 0.0, 1.0)
 		var undul := 0.55 + 0.45 * sin(x * 0.09 + 0.5) * cos(z * 0.08)
-		h += hf * hf * (7.5 * undul + 2.2)
+		var north_open := clampf((z + 32.0) / 26.0, 0.22, 1.0)
+		h += hf * hf * (5.2 * undul + 1.4) * north_open
 
 	return h
 
@@ -256,32 +269,32 @@ func _build_sky_and_lighting() -> void:
 	sky.sky_material = mat_lib.sky_mat
 	env_res.sky = sky
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env_res.ambient_light_color = Color(0.56, 0.68, 0.82)
-	env_res.ambient_light_energy = 0.38
+	env_res.ambient_light_color = Color(0.58, 0.78, 0.96)
+	env_res.ambient_light_energy = 0.50
 	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 0.86
+	env_res.tonemap_exposure = 0.98
 	env_res.fog_enabled = true
 	env_res.fog_mode = Environment.FOG_MODE_DEPTH
-	env_res.fog_light_color = Color(0.64, 0.82, 0.94)
-	env_res.fog_density = 0.0045
-	env_res.fog_depth_begin = 38.0
-	env_res.fog_depth_end = 105.0
+	env_res.fog_light_color = Color(0.70, 0.90, 0.98)
+	env_res.fog_density = 0.0042
+	env_res.fog_depth_begin = 34.0
+	env_res.fog_depth_end = 104.0
 	env_res.glow_enabled = true
-	env_res.glow_intensity = 0.16
-	env_res.glow_bloom = 0.04
+	env_res.glow_intensity = 0.22
+	env_res.glow_bloom = 0.06
 
 	env_node = WorldEnvironment.new()
 	env_node.environment = env_res
 	add_child(env_node)
 
 	sun_light = DirectionalLight3D.new()
-	sun_light.light_energy = 0.78
-	sun_light.light_color = Color(1.0, 0.95, 0.86)
+	sun_light.light_energy = 1.02
+	sun_light.light_color = Color(1.0, 0.96, 0.86)
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.04
-	sun_light.shadow_normal_bias = 1.1
-	sun_light.directional_shadow_max_distance = 75.0
-	sun_light.rotation_degrees = Vector3(-44.0, -36.0, 0.0)
+	sun_light.shadow_normal_bias = 1.15
+	sun_light.directional_shadow_max_distance = 78.0
+	sun_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
 	add_child(sun_light)
 
 	# Warm evening/night porch & courtyard lights
@@ -505,23 +518,23 @@ func _build_foliage_and_trees() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 202607
 
-	# 1. GRAND CAMPHOR TREE beside farmhouse + 16 Village & Hillside Trees!
-	var leaf_mat := mat_lib.make_foliage_card_mat("card_leaf_cluster.png", 2, 0.11, Color(1.0, 1.0, 0.96))
+	# 1. MAJESTIC SUNLIT CAMPHOR TREE beside farmhouse + 16 Village & Hillside Trees!
+	var leaf_mat := mat_lib.make_foliage_card_mat("card_foliage_cluster.png", 2, 0.11, Color(1.0, 1.0, 0.96))
 	var puff_transforms: Array[Transform3D] = []
 
 	var tree_spots: Array[Array] = [
-		[Vector2(-6.6, -6.2), 1.32, 1.0, 62],  # Hero giant camphor tree behind farmhouse left!
-		[Vector2(-14.5, -10.0), 0.95, 1.2, 26],
-		[Vector2(-18.5, 4.0), 1.05, 2.1, 28],
-		[Vector2(-12.0, 18.5), 0.95, 0.6, 26],
-		[Vector2(-24.0, -18.0), 1.15, 3.0, 26],
-		[Vector2(-8.0, -28.0), 1.20, 1.5, 28],
-		[Vector2(8.5, -24.5), 1.10, 2.4, 26],
-		[Vector2(16.0, -21.0), 1.05, 0.4, 26],
+		[Vector2(-6.6, -6.2), 1.44, 1.0, 74],  # Iconic giant sunlit camphor arching over eaves & yard!
+		[Vector2(-14.5, -10.0), 1.00, 1.2, 28],
+		[Vector2(-18.5, 4.0), 1.08, 2.1, 28],
+		[Vector2(-12.0, 18.5), 0.98, 0.6, 26],
+		[Vector2(-24.0, -18.0), 1.18, 3.0, 26],
+		[Vector2(-8.0, -28.0), 1.22, 1.5, 28],
+		[Vector2(8.5, -24.5), 1.12, 2.4, 26],
+		[Vector2(16.0, -21.0), 1.08, 0.4, 26],
 		[Vector2(-28.0, -4.0), 1.25, 1.9, 24],
 		[Vector2(-26.0, 16.0), 1.15, 0.9, 24],
 		[Vector2(2.0, 24.0), 1.00, 2.6, 24],
-		[Vector2(24.0, -18.0), 1.30, 1.1, 24],
+		[Vector2(24.0, -18.0), 1.32, 1.1, 24],
 		[Vector2(34.0, -8.0), 1.35, 2.2, 24],
 		[Vector2(36.0, 14.0), 1.30, 0.7, 24],
 		[Vector2(-18.0, -34.0), 1.35, 1.8, 24],
@@ -536,23 +549,22 @@ func _build_foliage_and_trees() -> void:
 		var th := get_terrain_height(tpos2.x, tpos2.y)
 		_spawn_glb("camphor_trunk.glb", Vector3(tpos2.x, th, tpos2.y), trot, tsc)
 
-		# Pack dense hand-painted watercolor leaf puffs into an organic billowing Ghibli crown!
 		for k in range(npuffs):
 			var u := rng.randf()
 			var v := rng.randf()
 			var theta := u * TAU
-			var phi := acos(1.0 - v * 1.18) # Upper-biased lush dome
-			var rad := rng.randf_range(0.55, 3.45) * tsc
-			var px := tpos2.x + sin(phi) * cos(theta) * rad * 1.15
-			var py := th + 3.8 * tsc + cos(phi) * rad * 0.78 + rng.randf_range(0.0, 1.2 * tsc)
-			var pz := tpos2.y + sin(phi) * sin(theta) * rad * 1.15
-			var ps := rng.randf_range(1.65, 2.55) * tsc
-			var b := Basis.from_euler(Vector3(rng.randf_range(-0.35, 0.35), rng.randf() * TAU, rng.randf_range(-0.35, 0.35))).scaled(Vector3(ps, ps * 0.85, ps))
+			var phi := acos(1.0 - v * 1.15)
+			var rad := rng.randf_range(0.55, 3.60) * tsc
+			var px := tpos2.x + sin(phi) * cos(theta) * rad * 1.18
+			var py := th + 3.85 * tsc + cos(phi) * rad * 0.78 + rng.randf_range(0.0, 1.25 * tsc)
+			var pz := tpos2.y + sin(phi) * sin(theta) * rad * 1.18
+			var ps := rng.randf_range(1.75, 2.65) * tsc
+			var b := Basis.from_euler(Vector3(rng.randf_range(-0.35, 0.35), rng.randf() * TAU, rng.randf_range(-0.35, 0.35))).scaled(Vector3(ps, ps * 0.86, ps))
 			puff_transforms.append(Transform3D(b, Vector3(px, py, pz)))
 
 	var canopy_mm := MultiMesh.new()
 	canopy_mm.transform_format = MultiMesh.TRANSFORM_3D
-	canopy_mm.mesh = _make_puff_mesh(1.15)
+	canopy_mm.mesh = _make_puff_mesh(1.18)
 	canopy_mm.instance_count = puff_transforms.size()
 	for i in range(puff_transforms.size()):
 		canopy_mm.set_instance_transform(i, puff_transforms[i])
@@ -561,13 +573,13 @@ func _build_foliage_and_trees() -> void:
 	canopy_mmi.material_override = leaf_mat
 	add_child(canopy_mmi)
 
-	# 2. PONDSIDE WEEPING WILLOWS (Curved trunks + swaying drooping willow frond curtains!)
+	# 2. PONDSIDE WEEPING WILLOWS (Graceful cascading sunlit v4 willow curtains!)
 	var willow_mat := mat_lib.make_foliage_card_mat("card_willow.png", 1, 0.22, Color(1.0, 1.0, 0.96))
-	var willow_quad := _make_crossed_card_mesh(2.2, 2.8, false)
+	var willow_quad := _make_crossed_card_mesh(2.35, 2.95, false)
 	var willow_xforms: Array[Transform3D] = []
 	for wspec in [
-		[Vector2(6.8, 10.6), 1.15, -0.4],
-		[Vector2(7.4, -10.8), 1.10, 0.35],
+		[Vector2(6.8, 10.6), 1.18, -0.4],
+		[Vector2(7.4, -10.8), 1.14, 0.35],
 		[Vector2(18.5, 22.0), 1.25, 2.2]
 	]:
 		var wp2: Vector2 = wspec[0]
@@ -575,13 +587,13 @@ func _build_foliage_and_trees() -> void:
 		var wrot: float = wspec[2]
 		var wh := get_terrain_height(wp2.x, wp2.y)
 		_spawn_glb("willow_trunk.glb", Vector3(wp2.x, wh, wp2.y), wrot, wsc)
-		for k in range(22):
+		for k in range(24):
 			var ang := rng.randf() * TAU
-			var rr := rng.randf_range(0.6, 2.8) * wsc
+			var rr := rng.randf_range(0.6, 2.9) * wsc
 			var cx := wp2.x + cos(ang) * rr + cos(wrot) * 0.8
 			var cz := wp2.y + sin(ang) * rr
-			var cy := wh + rng.randf_range(2.6, 4.0) * wsc
-			var s := rng.randf_range(0.95, 1.45) * wsc
+			var cy := wh + rng.randf_range(2.6, 4.1) * wsc
+			var s := rng.randf_range(0.95, 1.48) * wsc
 			var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(s, s, s))
 			willow_xforms.append(Transform3D(b, Vector3(cx, cy, cz)))
 
@@ -596,7 +608,7 @@ func _build_foliage_and_trees() -> void:
 	wil_mmi.material_override = willow_mat
 	add_child(wil_mmi)
 
-	# 3. 950 WIND-SWAYING RICE PADDY & MEADOW GRASS TUFTS (MultiMesh!)
+	# 3. 1100 WIND-SWAYING RICE PADDY & MEADOW GRASS TUFTS
 	var grass_mat := mat_lib.make_foliage_card_mat("card_grass.png", 0, 0.16, Color(1.0, 1.0, 0.96))
 	var grass_xforms: Array[Transform3D] = []
 	for _i in range(1100):
@@ -605,7 +617,6 @@ func _build_foliage_and_trees() -> void:
 		var gh := get_terrain_height(gx, gz)
 		if gh < -0.04:
 			continue
-		# Skip paved courtyard, farmhouse pad, garden beds, and center of dirt road
 		if gx > -10.8 and gx < 6.2 and gz > -13.5 and gz < 14.5:
 			continue
 		if _road_dist(gx, gz) < 1.85:
@@ -626,48 +637,74 @@ func _build_foliage_and_trees() -> void:
 	gr_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(gr_mmi)
 
-	# 4. 160 CHEERFUL GOLDEN & PINK WILDFLOWER BUSHES lining courtyard edges, steps & pond bank!
-	var flw_mat := mat_lib.make_foliage_card_mat("card_wildflower.png", 0, 0.10, Color(1.0, 1.0, 0.98))
-	var flw_xforms: Array[Transform3D] = []
-	for _i in range(190):
-		var fx := rng.randf_range(-16.0, 12.0)
+	# 4A. GOLDEN SUMMER MARIGOLD BUSHES hugging courtyard borders, pond bank & garden edges (like photo-1.jpg!)
+	var mar_mat := mat_lib.make_foliage_card_mat("card_wildflowers.png", 0, 0.10, Color(1.0, 1.0, 0.98))
+	var lav_mat := mat_lib.make_foliage_card_mat("card_lavender.png", 0, 0.12, Color(1.0, 1.0, 1.0))
+	var mar_xforms: Array[Transform3D] = []
+	var lav_xforms: Array[Transform3D] = []
+
+	# Hand-curated scenic flower accents around porch steps, stone bench, pond edge & garden corners
+	var hero_marigolds: Array[Vector3] = [
+		Vector3(5.2, 0.0, -2.6), Vector3(5.8, 0.0, 2.4), Vector3(4.6, 0.0, 6.2),
+		Vector3(3.4, 0.0, 9.2), Vector3(-3.8, 0.0, 3.4), Vector3(-3.6, 0.0, 8.6),
+		Vector3(5.5, 0.0, 8.8), Vector3(-9.8, 0.0, 4.4), Vector3(-3.2, 0.0, -4.6)
+	]
+	for p in hero_marigolds:
+		var bs := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(1.15, 1.05, 1.15))
+		mar_xforms.append(Transform3D(bs, Vector3(p.x, get_terrain_height(p.x, p.z) - 0.03, p.z)))
+
+	var hero_lavender: Array[Vector3] = [
+		Vector3(5.4, 0.0, 4.8), Vector3(4.2, 0.0, 8.4), Vector3(-3.4, 0.0, 11.2),
+		Vector3(-9.8, 0.0, 9.4), Vector3(-7.0, 0.0, 14.2), Vector3(-2.6, 0.0, 13.8),
+		Vector3(5.8, 0.0, -4.8), Vector3(-4.2, 0.0, -3.2)
+	]
+	for p in hero_lavender:
+		var bs := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(1.20, 1.15, 1.20))
+		lav_xforms.append(Transform3D(bs, Vector3(p.x, get_terrain_height(p.x, p.z) - 0.03, p.z)))
+
+	for _i in range(250):
+		var fx := rng.randf_range(-16.0, 11.5)
 		var fz := rng.randf_range(-14.0, 22.0)
 		var fh := get_terrain_height(fx, fz)
 		if fh < -0.05:
 			continue
-		# Cluster along yard borders, pond edge, and lane verges (not middle of stone paving or plots)
-		if fx > -3.5 and fx < 4.5 and fz > -5.5 and fz < 8.5:
+		if fx > -3.4 and fx < 4.4 and fz > -5.2 and fz < 8.4:
 			continue
-		if fx > -10.2 and fx < -3.6 and fz > 4.0 and fz < 13.8:
+		if fx > -10.0 and fx < -3.6 and fz > 4.2 and fz < 13.6:
 			continue
 		if fx > -5.2 and fx < 5.2 and fz > -13.0 and fz < -4.5:
 			continue
 		if _road_dist(fx, fz) < 1.55:
 			continue
-		var fs := rng.randf_range(0.70, 1.25)
+		var fs := rng.randf_range(0.76, 1.32)
 		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(fs, fs, fs))
-		flw_xforms.append(Transform3D(b, Vector3(fx, fh - 0.03, fz)))
+		if rng.randf() < 0.54:
+			mar_xforms.append(Transform3D(b, Vector3(fx, fh - 0.03, fz)))
+		else:
+			lav_xforms.append(Transform3D(b, Vector3(fx, fh - 0.03, fz)))
 
-	var flw_mm := MultiMesh.new()
-	flw_mm.transform_format = MultiMesh.TRANSFORM_3D
-	flw_mm.mesh = _make_crossed_card_mesh(0.95, 0.78, true)
-	flw_mm.instance_count = flw_xforms.size()
-	for i in range(flw_xforms.size()):
-		flw_mm.set_instance_transform(i, flw_xforms[i])
-	var flw_mmi := MultiMeshInstance3D.new()
-	flw_mmi.multimesh = flw_mm
-	flw_mmi.material_override = flw_mat
-	flw_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(flw_mmi)
+	for fpair in [[mar_xforms, mar_mat, 1.05, 0.85], [lav_xforms, lav_mat, 1.05, 0.96]]:
+		var arr_xf: Array[Transform3D] = fpair[0]
+		var fm := MultiMesh.new()
+		fm.transform_format = MultiMesh.TRANSFORM_3D
+		fm.mesh = _make_crossed_card_mesh(float(fpair[2]), float(fpair[3]), true)
+		fm.instance_count = arr_xf.size()
+		for i in range(arr_xf.size()):
+			fm.set_instance_transform(i, arr_xf[i])
+		var fmmi := MultiMeshInstance3D.new()
+		fmmi.multimesh = fm
+		fmmi.material_override = fpair[1]
+		fmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(fmmi)
 
-	# 5. 180 POND SHORELINE REEDS & CATTAILS framing the turquoise water!
+	# 5. 180 POND SHORELINE REEDS & CATTAILS framing the emerald water!
 	var reed_mat := mat_lib.make_foliage_card_mat("card_reeds.png", 0, 0.14, Color(1.0, 1.0, 0.96))
 	var reed_xforms: Array[Transform3D] = []
 	for k in range(180):
 		var rz := rng.randf_range(-17.0, 28.0)
 		var rx := _pond_shore_x(rz) + rng.randf_range(-0.9, 1.1)
 		if absf(rz - 0.3) < 3.1:
-			continue # Keep wooden dock & moored rowboat cleanly framed!
+			continue
 		var rh := get_terrain_height(rx, rz)
 		var rs := rng.randf_range(0.85, 1.55)
 		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(rs, rs, rs))
@@ -685,24 +722,24 @@ func _build_foliage_and_trees() -> void:
 	rd_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(rd_mmi)
 
-	# 6. FLOATING TURQUOISE POND LOTUS PADS & BLOOMING PINK LOTUS FLOWERS!
-	var pad_mat := mat_lib.make_foliage_card_mat("card_lotus_pad.png", 2, 0.03, Color(1.0, 1.0, 0.96))
-	var lot_mat := mat_lib.make_foliage_card_mat("card_lotus_flower.png", 2, 0.04, Color(1.0, 1.0, 1.0))
+	# 6. EMERALD POND LOTUS PADS + UPRIGHT BLOOMING PINK LOTUS BOUQUETS!
+	var pad_mat := mat_lib.make_foliage_card_mat("card_lotus_pad.png", 2, 0.03, Color(1.0, 1.0, 0.98))
+	var bloom_mat := mat_lib.make_foliage_card_mat("card_lotus_bloom.png", 0, 0.07, Color(1.0, 1.0, 1.0))
 	var pad_plane := PlaneMesh.new()
-	pad_plane.size = Vector2(1.05, 1.05)
+	pad_plane.size = Vector2(1.12, 1.12)
 	var pad_xforms: Array[Transform3D] = []
 	var fl_xforms: Array[Transform3D] = []
 	for _i in range(95):
 		var lz := rng.randf_range(-16.0, 26.0)
 		var lx := _pond_shore_x(lz) + rng.randf_range(1.6, 22.0)
 		if Vector2(lx, lz).distance_to(Vector2(10.6, 0.4)) < 3.4:
-			continue # Keep moored rowboat water clear!
-		var ls := rng.randf_range(0.65, 1.30)
+			continue
+		var ls := rng.randf_range(0.72, 1.36)
 		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(ls, 1.0, ls))
 		pad_xforms.append(Transform3D(b, Vector3(lx, WATER_Y + 0.035, lz)))
-		if rng.randf() < 0.34:
-			var fb := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(ls * 0.55, 1.0, ls * 0.55))
-			fl_xforms.append(Transform3D(fb, Vector3(lx, WATER_Y + 0.075, lz)))
+		if rng.randf() < 0.40:
+			var fb := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(ls * 0.95, ls * 0.95, ls * 0.95))
+			fl_xforms.append(Transform3D(fb, Vector3(lx, WATER_Y - 0.02, lz)))
 
 	var pad_mm := MultiMesh.new()
 	pad_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -718,66 +755,76 @@ func _build_foliage_and_trees() -> void:
 
 	var lot_mm := MultiMesh.new()
 	lot_mm.transform_format = MultiMesh.TRANSFORM_3D
-	lot_mm.mesh = pad_plane
+	lot_mm.mesh = _make_crossed_card_mesh(1.15, 0.98, true)
 	lot_mm.instance_count = fl_xforms.size()
 	for i in range(fl_xforms.size()):
 		lot_mm.set_instance_transform(i, fl_xforms[i])
 	var lot_mmi := MultiMeshInstance3D.new()
 	lot_mmi.multimesh = lot_mm
-	lot_mmi.material_override = lot_mat
+	lot_mmi.material_override = bloom_mat
 	lot_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(lot_mmi)
 
 # ==========================================================
-# 8 RAISED WOOD-FRAMED 3D VEGETABLE BEDS WITH REAL SCULPTED CROPS
+# 8 NATURAL STONE-EDGED 3D GARDEN BEDS WITH LUSH VARIED CROPS
 # ==========================================================
 func _build_garden_plots() -> void:
-	var frame_x := BoxMesh.new(); frame_x.size = Vector3(2.45, 0.18, 0.12)
-	var frame_z := BoxMesh.new(); frame_z.size = Vector3(0.12, 0.18, 1.82)
-	var soil_m  := BoxMesh.new(); soil_m.size  = Vector3(2.26, 0.14, 1.62)
+	var curb_x := BoxMesh.new(); curb_x.size = Vector3(2.46, 0.11, 0.14)
+	var curb_z := BoxMesh.new(); curb_z.size = Vector3(0.14, 0.11, 1.82)
+	var soil_m := BoxMesh.new(); soil_m.size = Vector3(2.26, 0.12, 1.62)
+	var orb_m  := SphereMesh.new(); orb_m.radius = 0.09; orb_m.height = 0.18
+	var orb_mat := StandardMaterial3D.new()
+	orb_mat.albedo_color = Color(1.0, 0.94, 0.54, 0.92)
+	orb_mat.emission_enabled = true
+	orb_mat.emission = Color(1.0, 0.88, 0.36)
+	orb_mat.emission_energy_multiplier = 2.4
+	orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
 	for i in range(8):
 		var root := Node3D.new()
 		root.position = PLOT_POSITIONS[i]
 		add_child(root)
 
-		# Hand-painted rustic cedar border planks
+		# Low rustic weathered stone garden edging (blends organically like photo-1.jpg!)
 		for sz in [-0.85, 0.85]:
-			var fx := MeshInstance3D.new(); fx.mesh = frame_x; fx.position = Vector3(0, 0.09, sz)
-			fx.material_override = mat_lib.mats["mat_wood"]; root.add_child(fx)
+			var fx := MeshInstance3D.new(); fx.mesh = curb_x; fx.position = Vector3(0, 0.045, sz)
+			fx.material_override = mat_lib.mats["mat_stone"]; root.add_child(fx)
 		for sx in [-1.18, 1.18]:
-			var fz := MeshInstance3D.new(); fz.mesh = frame_z; fz.position = Vector3(sx, 0.09, 0)
-			fz.material_override = mat_lib.mats["mat_wood"]; root.add_child(fz)
+			var fz := MeshInstance3D.new(); fz.mesh = curb_z; fz.position = Vector3(sx, 0.045, 0)
+			fz.material_override = mat_lib.mats["mat_stone"]; root.add_child(fz)
 
-		# Furrowed textured soil bed (toggles dry/wet shader material when watered!)
 		var soil := MeshInstance3D.new()
 		soil.mesh = soil_m
-		soil.position = Vector3(0, 0.08, 0)
+		soil.position = Vector3(0, 0.06, 0)
 		soil.material_override = mat_lib.soil_dry_mat
 		root.add_child(soil)
 
 		var crop_holder := Node3D.new()
-		crop_holder.position = Vector3(0, 0.14, 0)
+		crop_holder.position = Vector3(0, 0.12, 0)
 		root.add_child(crop_holder)
 
-		var badge := _make_label3d("★ 熟", Color(1.0, 0.95, 0.52), Vector3(0, 1.25, 0), 0.009)
-		badge.visible = false
-		root.add_child(badge)
+		# Soft glowing golden harvest dew-orb (clean storybook visual cue instead of noisy text!)
+		var ripe_orb := MeshInstance3D.new()
+		ripe_orb.mesh = orb_m
+		ripe_orb.material_override = orb_mat
+		ripe_orb.position = Vector3(0.0, 0.95, 0.0)
+		ripe_orb.visible = false
+		root.add_child(ripe_orb)
 
 		plot_visuals.append({
 			"root": root,
 			"soil": soil,
 			"holder": crop_holder,
-			"badge": badge,
+			"badge": ripe_orb,
 			"rendered_crop": ""
 		})
 
 	# Soft glowing golden selection frame when standing near a plot
-	var rm := BoxMesh.new(); rm.size = Vector3(2.60, 0.04, 1.98)
+	var rm := BoxMesh.new(); rm.size = Vector3(2.58, 0.04, 1.94)
 	plot_ring = MeshInstance3D.new()
 	plot_ring.mesh = rm
 	var rmat := StandardMaterial3D.new()
-	rmat.albedo_color = Color(1.0, 0.94, 0.56, 0.34)
+	rmat.albedo_color = Color(1.0, 0.95, 0.58, 0.36)
 	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	plot_ring.material_override = rmat
@@ -794,13 +841,15 @@ func _rebuild_plot_crop_meshes(idx: int, crop_id: String) -> void:
 		return
 	var scn: PackedScene = crop_scenes.get(crop_id, crop_scenes["bokchoy"])
 	var spots: Array[Vector3] = [
-		Vector3(-0.62, 0.0, -0.36), Vector3(0.0, 0.0, -0.36), Vector3(0.62, 0.0, -0.36),
-		Vector3(-0.62, 0.0,  0.36), Vector3(0.0, 0.0,  0.36), Vector3(0.62, 0.0,  0.36)
+		Vector3(-0.66, 0.0, -0.38), Vector3(0.02, 0.0, -0.34), Vector3(0.64, 0.0, -0.40),
+		Vector3(-0.60, 0.0,  0.38), Vector3(-0.02, 0.0, 0.36), Vector3(0.66, 0.0,  0.34)
 	]
 	for k in range(spots.size()):
 		var inst := scn.instantiate() as Node3D
 		inst.position = spots[k]
-		inst.rotation.y = float(k) * 1.15 + float(idx) * 0.4
+		inst.rotation.y = float(k) * 1.28 + float(idx) * 0.55
+		var vs := 0.90 + fmod(float(k * 7 + idx * 3), 5.0) * 0.06
+		inst.scale = Vector3(vs, vs * 1.04, vs)
 		mat_lib.apply_materials_to_glb(inst)
 		holder.add_child(inst)
 
@@ -846,15 +895,14 @@ func _build_vehicles_and_cast() -> void:
 
 	chicken_egg_node = Node3D.new()
 	chicken_egg_node.position = Vector3(-3.5, 0.0, -0.6)
-	var em := SphereMesh.new(); em.radius = 0.10; em.height = 0.24
-	var emat := StandardMaterial3D.new(); emat.albedo_color = Color(0.98, 0.94, 0.82)
-	for ex in [-0.10, 0.08]:
-		var emi := MeshInstance3D.new(); emi.mesh = em; emi.position = Vector3(ex, 0.09, 0.0)
+	var em := SphereMesh.new(); em.radius = 0.11; em.height = 0.26
+	var emat := StandardMaterial3D.new(); emat.albedo_color = Color(1.0, 0.95, 0.80); emat.emission_enabled = true; emat.emission = Color(1.0, 0.90, 0.55); emat.emission_energy_multiplier = 0.25
+	for ex in [-0.11, 0.09]:
+		var emi := MeshInstance3D.new(); emi.mesh = em; emi.position = Vector3(ex, 0.10, 0.0)
 		emi.material_override = emat; chicken_egg_node.add_child(emi)
-	chicken_egg_node.add_child(_make_label3d("● 鸡蛋", Color(1.0, 0.95, 0.72), Vector3(0, 0.58, 0), 0.0075))
 	add_child(chicken_egg_node)
 
-	# 5. Swimming White Geese & Mallard Ducks in the Turquoise Lotus Pond!
+	# 5. Swimming White Geese & Mallard Ducks in the Emerald Lotus Pond!
 	var wf_specs: Array[Dictionary] = [
 		{"glb": "goose.glb", "pos": Vector3(11.4, WATER_Y, 4.2),  "spd": 1.15, "sc": 1.15},
 		{"glb": "goose.glb", "pos": Vector3(14.8, WATER_Y, -3.5), "spd": 1.05, "sc": 1.10},
@@ -873,13 +921,12 @@ func _build_vehicles_and_cast() -> void:
 
 	duck_egg_node = Node3D.new()
 	duck_egg_node.position = Vector3(6.0, 0.0, 7.2)
-	var demat := StandardMaterial3D.new(); demat.albedo_color = Color(0.76, 0.94, 0.92)
-	var demi := MeshInstance3D.new(); demi.mesh = em; demi.position = Vector3(0, 0.09, 0)
+	var demat := StandardMaterial3D.new(); demat.albedo_color = Color(0.76, 0.96, 0.94); demat.emission_enabled = true; demat.emission = Color(0.65, 0.94, 0.90); demat.emission_energy_multiplier = 0.25
+	var demi := MeshInstance3D.new(); demi.mesh = em; demi.position = Vector3(0, 0.10, 0)
 	demi.material_override = demat; duck_egg_node.add_child(demi)
-	duck_egg_node.add_child(_make_label3d("● 鸭蛋", Color(0.76, 0.96, 1.0), Vector3(0, 0.58, 0), 0.0075))
 	add_child(duck_egg_node)
 
-	# 6. 3 Sculpted Animal Crossing 3D Visiting Story NPCs!
+	# 6. 3 Sculpted Animal Crossing 3D Visiting Story NPCs (clean storybook view, zero floating text clutter!)
 	var npc_defs: Array[Dictionary] = [
 		{
 			"id": "grandma_wang", "name": "隔壁王奶奶", "role": "热心肠老邻",
@@ -888,11 +935,11 @@ func _build_vehicles_and_cast() -> void:
 			"quest_id": "q_grandma_veggies", "need_item": "bokchoy", "need_count": 2, "reward": 120,
 			"intro": [
 				"囡囡呀，回到外婆这间白墙黛瓦的老院子住得可还舒心？",
-				"菜畦里的嫩青菜长得真水灵，帮奶奶采 2 份【嫩青菜】来，奶奶给你 120 铜钱！"
+				"菜畦里的嫩青菜长得真水灵，点一下菜畦就能自动走过去采摘，帮奶奶采 2 份【嫩青菜】来，奶奶给你 120 铜钱！"
 			],
 			"done": [
 				"哎哟，这青菜还沾着晨露呢！拿好 120 铜钱，中午来奶奶家尝鲜汤！",
-				"门前那辆小电驴刚充满电，骑着它沿着左边的乡道一直骑到北边拱桥兜风最惬意啦！"
+				"门前那辆小电驴刚充满电，点它就能骑上沿左边乡道去稻田和拱桥兜风啦！"
 			]
 		},
 		{
@@ -915,12 +962,12 @@ func _build_vehicles_and_cast() -> void:
 			"pos": Vector3(4.9, 0.0, 1.4), "rot": -1.35,
 			"quest_id": "q_lin_carp", "need_item": "carp", "need_count": 1, "reward": 180,
 			"intro": [
-				"你好！你这座白墙黛瓦的立体农家小院配碧绿荷塘，随手旋转视角每个角度都像宫崎骏动画！",
+				"你好！你这座白墙黛瓦的小院配碧绿荷塘，阳光透过老樟树洒在青石板上美得像宫崎骏动画！",
 				"我想画一幅《荷风跃鱼图》，能去木栈道甩竿帮我钓 1 条【活鲫鱼】吗？酬劳 180 铜钱！"
 			],
 			"done": [
 				"太生动了！鱼鳞在阳光下闪着银光，这幅夏景写生终于圆满了，180 铜钱请收下！",
-				"试着拖动屏幕 360° 环视小院，或者切换傍晚和夏夜，农舍暖灯配满塘萤火虫美极了！"
+				"点顶部「更多」可以随时切换傍晚和夏夜，农舍暖灯配满塘萤火虫与摇篮曲超级治愈！"
 			]
 		}
 	]
@@ -929,7 +976,6 @@ func _build_vehicles_and_cast() -> void:
 		var p: Vector3 = nd["pos"]
 		p.y = get_terrain_height(p.x, p.z)
 		var nn := _spawn_glb(String(nd["glb"]), p, float(nd["rot"]), 1.12)
-		nn.add_child(_make_label3d(String(nd["name"]), Color(1.0, 0.98, 0.90), Vector3(0, 1.85, 0), 0.0085))
 		nd["node"] = nn
 		nd["head"] = nn.find_child("HeadPivot", true, false)
 		npcs.append(nd)
@@ -945,16 +991,16 @@ func _build_vehicles_and_cast() -> void:
 	var canv := MeshInstance3D.new()
 	var cm := BoxMesh.new(); cm.size = Vector3(0.68, 0.52, 0.04)
 	canv.mesh = cm; canv.position = Vector3(0, 1.08, -0.05); canv.rotation.x = -0.14
-	var cmat := StandardMaterial3D.new(); cmat.albedo_color = Color(0.96, 0.94, 0.86)
+	var cmat := StandardMaterial3D.new(); cmat.albedo_color = Color(0.98, 0.96, 0.90)
 	canv.material_override = cmat; easel.add_child(canv)
 	add_child(easel)
 
 # ==========================================================
-# PLAYABLE ARTICULATED 3D PROTAGONIST + 360° FREE ORBIT CAMERA
+# PLAYABLE ARTICULATED 3D PROTAGONIST + SILKY DAMPED 360° CAMERA
 # ==========================================================
 func _build_player_and_camera() -> void:
 	player_root = Node3D.new()
-	player_root.position = Vector3(-1.4, 0.0, 1.8)
+	player_root.position = Vector3(-1.4, 0.0, 2.2)
 	add_child(player_root)
 
 	hero_model = _spawn_glb("hero.glb", Vector3.ZERO, 0.0, 1.12, player_root)
@@ -974,15 +1020,15 @@ func _build_player_and_camera() -> void:
 		hero_model.add_child(held_tool_node)
 	_refresh_held_tool_mesh()
 
-	# Smooth Spring-Free 360° Orbit Camera Pivot!
+	# Smooth Damped 360° Orbit Camera Pivot!
 	cam_pivot = Node3D.new()
-	cam_pivot.position = player_root.position + Vector3(0.0, 1.25, 0.0)
+	cam_pivot.position = player_root.position + Vector3(0.0, 2.05, -1.0)
 	add_child(cam_pivot)
 
 	camera = Camera3D.new()
-	camera.fov = 44.0
+	camera.fov = 46.0
 	camera.near = 0.15
-	camera.far = 220.0
+	camera.far = 230.0
 	cam_pivot.add_child(camera)
 	camera.make_current()
 	_sync_camera_transform(1.0)
@@ -1020,8 +1066,48 @@ func _build_ambient_particles() -> void:
 	wake_root = Node3D.new()
 	add_child(wake_root)
 
-	# 42 Delicate Glowing 3D Night Fireflies!
-	var fm := SphereMesh.new(); fm.radius = 0.042; fm.height = 0.084
+	# Soft Glowing Tap-to-Walk Target Ripple Ring on the ground
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.34
+	tm.outer_radius = 0.44
+	tap_marker = MeshInstance3D.new()
+	tap_marker.mesh = tm
+	var tmat := StandardMaterial3D.new()
+	tmat.albedo_color = Color(1.0, 0.96, 0.62, 0.88)
+	tmat.emission_enabled = true
+	tmat.emission = Color(1.0, 0.92, 0.48)
+	tmat.emission_energy_multiplier = 1.6
+	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tap_marker.material_override = tmat
+	tap_marker.visible = false
+	add_child(tap_marker)
+
+	# 16 Delicate Sunlit Lemon-Gold & Apricot Summer Butterflies fluttering over flowers & lotus pond!
+	var wing_m := QuadMesh.new(); wing_m.size = Vector2(0.055, 0.072)
+	var bf_colors := [Color(1.0, 0.86, 0.30), Color(0.98, 0.72, 0.36), Color(1.0, 0.94, 0.62)]
+	for bi in range(16):
+		var b_root := Node3D.new()
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = bf_colors[bi % bf_colors.size()]
+		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		bmat.emission_enabled = true
+		bmat.emission = bf_colors[bi % bf_colors.size()]
+		bmat.emission_energy_multiplier = 0.14
+		var wl := MeshInstance3D.new(); wl.mesh = wing_m; wl.position = Vector3(-0.028, 0, 0); wl.material_override = bmat
+		var wr := MeshInstance3D.new(); wr.mesh = wing_m; wr.position = Vector3( 0.028, 0, 0); wr.material_override = bmat
+		b_root.add_child(wl)
+		b_root.add_child(wr)
+		var base_p := Vector3(randf_range(-9.5, 9.5), randf_range(0.50, 1.55), randf_range(-2.5, 13.0))
+		b_root.position = base_p
+		add_child(b_root)
+		butterflies.append({
+			"node": b_root, "wl": wl, "wr": wr,
+			"base": base_p, "phase": randf() * TAU, "spd": randf_range(0.6, 1.25), "rad": randf_range(0.9, 2.4)
+		})
+
+	# 40 Delicate Glowing 3D Night Fireflies!
+	var fm := SphereMesh.new(); fm.radius = 0.044; fm.height = 0.088
 	var fmat := StandardMaterial3D.new()
 	fmat.albedo_color = Color(1.0, 0.96, 0.48)
 	fmat.emission_enabled = true
@@ -1064,60 +1150,63 @@ func _build_ambient_particles() -> void:
 	set_meta("flake_mesh", pm)
 
 # ==========================================================
-# CAMERA ORBIT, ZOOM & PREVIEW HOOKS
+# BUTTERY DAMPED CAMERA ORBIT, ZOOM & PREVIEW HOOKS
 # ==========================================================
 func orbit_camera(delta_yaw: float, delta_pitch: float) -> void:
-	cam_yaw -= delta_yaw
-	cam_pitch = clampf(cam_pitch - delta_pitch, -1.12, -0.14)
+	cam_yaw_target -= delta_yaw
+	cam_pitch_target = clampf(cam_pitch_target - delta_pitch, -0.95, -0.10)
 
 func adjust_zoom(delta_dist: float) -> void:
-	cam_dist_target = clampf(cam_dist_target + delta_dist, 4.8, 22.0)
+	cam_dist_target = clampf(cam_dist_target + delta_dist, 5.2, 22.0)
 
 func cycle_zoom() -> void:
-	if cam_dist_target > 15.0:
-		cam_dist_target = 6.2
-		GameState.toast_requested.emit("特写视角 · 贴近角色与萌宠（手指划屏可 360° 自由转视角）")
-	elif cam_dist_target < 8.5:
-		cam_dist_target = 12.2
-		GameState.toast_requested.emit("标准庭院视角 · 尽览农舍、菜畦与荷塘")
+	if cam_dist_target > 15.2:
+		cam_dist_target = 6.8
+		cam_pitch_target = -0.20
+		GameState.toast_requested.emit("特写视角 · 贴近角色、小白与花丛")
+	elif cam_dist_target < 9.5:
+		cam_dist_target = 13.6
+		cam_pitch_target = -0.25
+		GameState.toast_requested.emit("画卷庭院视角 · 蓝天白云与农舍荷塘尽收眼底")
 	else:
-		cam_dist_target = 18.5
-		GameState.toast_requested.emit("航拍全景 · 饱览江南稻田拱桥与碧绿荷塘")
+		cam_dist_target = 19.0
+		cam_pitch_target = -0.44
+		GameState.toast_requested.emit("航拍全景 · 饱览江南稻田、石拱桥与荷塘")
 
 func _apply_preview_camera_if_requested() -> void:
 	var mode := OS.get_environment("PREVIEW_CAM")
 	if mode == "closeup":
 		player_root.position = Vector3(0.1, 0.0, 5.4)
 		hero_model.rotation.y = 0.25
-		cam_yaw = 0.22
-		cam_pitch = -0.22
-		cam_dist = 4.2
-		cam_dist_target = 4.2
+		cam_yaw = 0.22; cam_yaw_target = 0.22
+		cam_pitch = -0.18; cam_pitch_target = -0.18
+		cam_dist = 4.4; cam_dist_target = 4.4
 	elif mode == "pond":
 		player_root.position = Vector3(5.6, 0.0, 0.6)
 		hero_model.rotation.y = 1.3
-		cam_yaw = -1.15
-		cam_pitch = -0.34
-		cam_dist = 9.5
-		cam_dist_target = 9.5
+		cam_yaw = -1.15; cam_yaw_target = -1.15
+		cam_pitch = -0.26; cam_pitch_target = -0.26
+		cam_dist = 9.5; cam_dist_target = 9.5
 	elif mode == "road":
 		player_root.position = Vector3(-11.5, 0.0, -5.0)
-		cam_yaw = 0.65
-		cam_pitch = -0.36
-		cam_dist = 13.5
-		cam_dist_target = 13.5
+		cam_yaw = 0.65; cam_yaw_target = 0.65
+		cam_pitch = -0.28; cam_pitch_target = -0.28
+		cam_dist = 13.5; cam_dist_target = 13.5
 	elif mode == "overview":
 		player_root.position = Vector3(-0.8, 0.0, 2.2)
-		cam_yaw = -0.38
-		cam_pitch = -0.52
-		cam_dist = 15.5
-		cam_dist_target = 15.5
+		cam_yaw = -0.28; cam_yaw_target = -0.28
+		cam_pitch = -0.34; cam_pitch_target = -0.34
+		cam_dist = 15.8; cam_dist_target = 15.8
 	_sync_camera_transform(1.0)
 
 func _sync_camera_transform(alpha: float) -> void:
-	var target_pt := player_root.position + Vector3(0.0, 1.35, 0.0)
-	cam_pivot.position = cam_pivot.position.lerp(target_pt, alpha)
+	# Smooth silky damping on yaw, pitch & zoom distance (zero jerky mobile swipe!)
+	cam_yaw = lerpf(cam_yaw, cam_yaw_target, alpha)
+	cam_pitch = lerpf(cam_pitch, cam_pitch_target, alpha)
 	cam_dist = lerpf(cam_dist, cam_dist_target, alpha)
+	var look_lift := 1.95 if ride_mode == RideMode.ON_FOOT else 1.55
+	var target_pt := player_root.position + Vector3(0.0, look_lift, -0.65 if ride_mode == RideMode.ON_FOOT else 0.0)
+	cam_pivot.position = cam_pivot.position.lerp(target_pt, alpha)
 	var cos_p := cos(cam_pitch)
 	var offset := Vector3(
 		sin(cam_yaw) * cos_p * cam_dist,
@@ -1125,7 +1214,7 @@ func _sync_camera_transform(alpha: float) -> void:
 		cos(cam_yaw) * cos_p * cam_dist
 	)
 	var desired := cam_pivot.position + offset
-	var ground_y := get_terrain_height(desired.x, desired.z) + 0.65
+	var ground_y := get_terrain_height(desired.x, desired.z) + 0.72
 	if desired.y < ground_y:
 		desired.y = ground_y
 	camera.global_position = desired
@@ -1245,6 +1334,8 @@ func _interact_plot(idx: int) -> void:
 	var crop_id := String(st["crop"])
 
 	if crop_id != "" and float(st["progress"]) >= 1.0:
+		GameState.active_tool = GameState.ToolType.HAND
+		_refresh_held_tool_mesh()
 		st["crop"] = ""
 		st["progress"] = 0.0
 		st["watered"] = false
@@ -1257,6 +1348,8 @@ func _interact_plot(idx: int) -> void:
 	if not bool(st["tilled"]):
 		if not GameState.spend_stamina(3.0):
 			return
+		GameState.active_tool = GameState.ToolType.HOE
+		_refresh_held_tool_mesh()
 		st["tilled"] = true
 		SoundSynth.play_hoe()
 		GameState.toast_requested.emit("翻松了第 %d 块肥沃菜畦！" % (idx + 1))
@@ -1267,16 +1360,20 @@ func _interact_plot(idx: int) -> void:
 		var cost := int(GameState.CROPS[sid]["seed_cost"])
 		if not GameState.spend_coins(cost):
 			return
+		GameState.active_tool = GameState.ToolType.SEEDS
+		_refresh_held_tool_mesh()
 		st["crop"] = sid
 		st["progress"] = 0.08
 		st["watered"] = (GameState.weather == "rain")
 		SoundSynth.play_hoe()
-		GameState.toast_requested.emit("播下了「%s」种子，记得浇水长得更快！" % GameState.get_item_name(sid))
+		GameState.toast_requested.emit("播下了「%s」种子，再点一次即可浇水！" % GameState.get_item_name(sid))
 		return
 
 	if not bool(st["watered"]):
 		if not GameState.spend_stamina(2.0):
 			return
+		GameState.active_tool = GameState.ToolType.WATERING_CAN
+		_refresh_held_tool_mesh()
 		st["watered"] = true
 		st["progress"] = minf(1.0, float(st["progress"]) + 0.16)
 		SoundSynth.play_water()
@@ -1388,19 +1485,197 @@ func _spawn_wake_ring(pos: Vector3) -> void:
 	wake_rings.append({"node": mi, "mat": m, "age": 0.0})
 
 # ==========================================================
-# MAIN LOOP: MOVEMENT, ANIMATIONS, PLOTS, ANIMALS & 24H SKY
+# 3D RAYCAST TAP-TO-WALK & TAP-TO-INTERACT + SMOOTH SLIDING
 # ==========================================================
-func _is_blocked_on_land(x: float, z: float) -> bool:
-	if absf(x) > 46.0 or absf(z) > 46.0:
-		return true
-	var on_dock := x >= 5.6 and x <= 9.6 and absf(z + 0.4) <= 1.25
-	var on_bridge := x >= -6.2 and x <= 2.4 and absf(z + 22.2) <= 1.6
-	if not on_dock and not on_bridge and get_terrain_height(x, z) < -0.18:
-		return true
-	for ob in obstacles:
-		if Vector2(x - ob.x, z - ob.y).length() < ob.z:
-			return true
-	return false
+func cancel_auto_walk() -> void:
+	_auto_walk_active = false
+	_auto_interact_target = {}
+
+func _ray_dist_to_point(ro: Vector3, rd: Vector3, pt: Vector3) -> float:
+	var v := pt - ro
+	var t := maxf(0.0, v.dot(rd))
+	return (ro + rd * t).distance_to(pt)
+
+func handle_screen_tap(screen_pos: Vector2) -> void:
+	if not camera:
+		return
+	var ro := camera.project_ray_origin(screen_pos)
+	var rd := camera.project_ray_normal(screen_pos)
+	if absf(rd.y) < 0.01:
+		return
+
+	# 1. When on foot, check if the player directly tapped any interactive 3D object/NPC/cat/plot!
+	if ride_mode == RideMode.ON_FOOT:
+		var picked: Dictionary = {}
+		var best_d := 1.45
+
+		var cands: Array[Dictionary] = [
+			{"kind": "cat", "pos": cat_node.position + Vector3(0, 0.35, 0), "walk": cat_node.position, "reach": 1.75, "rad": 1.15},
+			{"kind": "scooter", "pos": scooter_node.position + Vector3(0, 0.65, 0), "walk": scooter_node.position, "reach": 2.05, "rad": 1.35},
+			{"kind": "boat", "pos": boat_node.position + Vector3(0, 0.35, 0), "walk": DOCK_POS, "reach": 2.45, "rad": 1.65},
+			{"kind": "dock_fish", "pos": DOCK_POS + Vector3(0, 0.25, 0), "walk": DOCK_POS, "reach": 1.9, "rad": 1.35},
+			{"kind": "stove", "pos": STOVE_POS + Vector3(0, 0.65, 0), "walk": STOVE_POS + Vector3(0.0, 0.0, 1.0), "reach": 2.25, "rad": 1.35},
+			{"kind": "table", "pos": STONE_TABLE_POS + Vector3(0, 0.65, 0), "walk": STONE_TABLE_POS + Vector3(0.0, 0.0, 1.35), "reach": 2.35, "rad": 1.35},
+			{"kind": "drying", "pos": DRYING_POS + Vector3(0, 0.75, 0), "walk": DRYING_POS + Vector3(1.4, 0.0, 0.6), "reach": 2.45, "rad": 1.45},
+			{"kind": "farmhouse", "pos": FARMHOUSE_DOOR_POS + Vector3(0, 1.1, 0), "walk": FARMHOUSE_DOOR_POS, "reach": 2.1, "rad": 1.35}
+		]
+		for i in range(8):
+			cands.append({"kind": "plot", "idx": i, "pos": PLOT_POSITIONS[i] + Vector3(0, 0.35, 0), "walk": PLOT_POSITIONS[i], "reach": 1.85, "rad": 1.45})
+		if chicken_eggs_ready > 0:
+			cands.append({"kind": "chicken_egg", "pos": chicken_egg_node.position + Vector3(0, 0.2, 0), "walk": chicken_egg_node.position, "reach": 1.75, "rad": 1.05})
+		if duck_eggs_ready > 0:
+			cands.append({"kind": "duck_egg", "pos": duck_egg_node.position + Vector3(0, 0.2, 0), "walk": duck_egg_node.position, "reach": 1.95, "rad": 1.15})
+		for nd in npcs:
+			var nn: Node3D = nd["node"]
+			cands.append({"kind": "npc", "data": nd, "pos": nn.position + Vector3(0, 0.85, 0), "walk": nn.position, "reach": 2.15, "rad": 1.25})
+
+		for cd in cands:
+			var d := _ray_dist_to_point(ro, rd, cd["pos"])
+			if d < float(cd["rad"]) and d < best_d:
+				best_d = d
+				picked = cd
+
+		if not picked.is_empty():
+			SoundSynth.play_ui_tap()
+			var wp: Vector3 = picked["walk"]
+			_show_tap_marker(Vector3(wp.x, get_terrain_height(wp.x, wp.z) + 0.08, wp.z))
+			if player_root.position.distance_to(wp) <= float(picked["reach"]):
+				_execute_target(picked)
+				cancel_auto_walk()
+			else:
+				_auto_walk_active = true
+				_auto_walk_pos = wp
+				_auto_interact_target = picked
+				_auto_walk_timeout = 8.0
+			return
+
+	# 2. Otherwise intersect ray with ground / pond plane -> Tap-to-Walk / Ride / Row!
+	var plane_y := WATER_Y if ride_mode == RideMode.BOAT else 0.0
+	var t_hit := (plane_y - ro.y) / rd.y
+	if t_hit <= 0.2 or t_hit > 95.0:
+		return
+	var hit := ro + rd * t_hit
+	hit.x = clampf(hit.x, -44.0, 44.0)
+	hit.z = clampf(hit.z, -44.0, 44.0)
+
+	# If riding boat and tapped near the wooden dock -> row right up to dock & disembark!
+	if ride_mode == RideMode.BOAT and Vector2(hit.x - DOCK_POS.x, hit.z - DOCK_POS.z).length() < 3.4:
+		_auto_walk_active = true
+		_auto_walk_pos = Vector3(10.0, WATER_Y, 0.4)
+		_auto_interact_target = {"kind": "boat_disembark", "reach": 2.2}
+		_auto_walk_timeout = 8.0
+		_show_tap_marker(Vector3(DOCK_POS.x, 0.08, DOCK_POS.z))
+		SoundSynth.play_ui_tap()
+		return
+
+	_auto_walk_active = true
+	_auto_walk_pos = hit
+	_auto_interact_target = {}
+	_auto_walk_timeout = 8.5
+	var mh := WATER_Y + 0.06 if ride_mode == RideMode.BOAT else (get_terrain_height(hit.x, hit.z) + 0.07)
+	_show_tap_marker(Vector3(hit.x, mh, hit.z))
+	SoundSynth.play_ui_tap()
+
+func _show_tap_marker(pos: Vector3) -> void:
+	if tap_marker:
+		tap_marker.position = pos
+		tap_marker.scale = Vector3(1.0, 1.0, 1.0)
+		tap_marker.visible = true
+		_tap_marker_age = 0.0
+
+func _execute_target(tgt: Dictionary) -> void:
+	var kind := String(tgt.get("kind", ""))
+	action_timer = 0.50
+	if kind == "plot":
+		_interact_plot(int(tgt["idx"]))
+	elif kind == "cat":
+		_interact_cat()
+	elif kind == "scooter":
+		ride_mode = RideMode.SCOOTER
+		player_root.position = scooter_node.position
+		player_root.rotation.y = scooter_node.rotation.y
+		scooter_node.reparent(player_root, false)
+		scooter_node.position = Vector3.ZERO
+		scooter_node.rotation = Vector3.ZERO
+		hero_model.rotation = Vector3.ZERO
+		hero_model.position = Vector3(0.0, 0.34, -0.22)
+		_refresh_held_tool_mesh()
+		SoundSynth.play_scooter_horn()
+		GameState.toast_requested.emit("骑上小电驴！沿左边乡道可一路骑过稻田与石拱桥兜风")
+	elif kind == "boat":
+		ride_mode = RideMode.BOAT
+		player_root.position = boat_node.position
+		player_root.rotation.y = boat_node.rotation.y
+		boat_node.reparent(player_root, false)
+		boat_node.position = Vector3.ZERO
+		boat_node.rotation = Vector3.ZERO
+		hero_model.rotation = Vector3.ZERO
+		hero_model.position = Vector3(0.0, 0.08, 0.0)
+		_refresh_held_tool_mesh()
+		SoundSynth.play_splash()
+		GameState.toast_requested.emit("解缆泛舟！轻点水面即可自动划过去，远离木栈道还能船上垂钓")
+	elif kind == "boat_disembark":
+		if ride_mode == RideMode.BOAT:
+			perform_primary_action()
+	elif kind == "dock_fish":
+		GameState.active_tool = GameState.ToolType.FISHING_ROD
+		_refresh_held_tool_mesh()
+		SoundSynth.play_splash()
+		GameState.minigame_requested.emit("fishing", {"from_boat": false})
+	elif kind == "stove":
+		GameState.minigame_requested.emit("cooking", {})
+	elif kind == "table":
+		_interact_table()
+	elif kind == "drying":
+		_interact_drying()
+	elif kind == "chicken_egg":
+		if chicken_eggs_ready > 0:
+			var qty := chicken_eggs_ready
+			chicken_eggs_ready = 0
+			GameState.add_item("egg", qty)
+			SoundSynth.play_rooster()
+			GameState.toast_requested.emit("拾起了 %d 枚热乎乎的【土鸡蛋】！" % qty)
+	elif kind == "duck_egg":
+		if duck_eggs_ready > 0:
+			var qty := duck_eggs_ready
+			duck_eggs_ready = 0
+			GameState.add_item("duck_egg", qty)
+			SoundSynth.play_duck()
+			GameState.toast_requested.emit("在柳岸苇丛捡到了 %d 枚【青壳鸭蛋】！" % qty)
+	elif kind == "npc":
+		_interact_npc(tgt["data"])
+	elif kind == "farmhouse":
+		GameState.advance_day()
+		GameState.time_hours = 7.0
+		SoundSynth.play_harvest()
+		GameState.toast_requested.emit("在白墙黛瓦老屋美美睡了一觉，晨雾初散、体力全满！")
+
+func _resolve_land_move(cur_x: float, cur_z: float, cand_x: float, cand_z: float) -> Vector2:
+	# Smooth tangent circle push-out so character glides naturally around table, trees & house!
+	var nx := clampf(cand_x, -45.5, 45.5)
+	var nz := clampf(cand_z, -45.5, 45.5)
+	for _pass in range(2):
+		for ob in obstacles:
+			var dx := nx - ob.x
+			var dz := nz - ob.y
+			var dist := sqrt(dx * dx + dz * dz)
+			if dist < ob.z:
+				if dist < 0.001:
+					dx = 0.0; dz = 1.0; dist = 1.0
+				nx = ob.x + (dx / dist) * (ob.z + 0.01)
+				nz = ob.y + (dz / dist) * (ob.z + 0.01)
+	var on_dock := nx >= 5.6 and nx <= 9.6 and absf(nz + 0.4) <= 1.30
+	var on_bridge := nx >= -6.2 and nx <= 2.4 and absf(nz + 22.2) <= 1.65
+	if not on_dock and not on_bridge and get_terrain_height(nx, nz) < -0.18:
+		# Slide along shoreline cleanly instead of hard freezing!
+		var try_x := get_terrain_height(nx, cur_z) >= -0.18 or (nx >= 5.6 and nx <= 9.6 and absf(cur_z + 0.4) <= 1.30)
+		var try_z := get_terrain_height(cur_x, nz) >= -0.18 or (cur_x >= 5.6 and cur_x <= 9.6 and absf(nz + 0.4) <= 1.30)
+		if try_x:
+			return Vector2(nx, cur_z)
+		if try_z:
+			return Vector2(cur_x, nz)
+		return Vector2(cur_x, cur_z)
+	return Vector2(nx, nz)
 
 func _process(delta: float) -> void:
 	_anim_t += delta
@@ -1413,19 +1688,45 @@ func _process(delta: float) -> void:
 	_update_particles(delta)
 	_update_day_night_and_season(false)
 	_update_proximity_prompt()
-	_sync_camera_transform(clampf(delta * 8.0, 0.0, 1.0))
+	_sync_camera_transform(clampf(delta * 9.5, 0.0, 1.0))
 
 func _update_player_and_animation(delta: float) -> void:
 	var kb := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var inp := joy_input if joy_input.length() > 0.08 else kb
+	var inp := joy_input if joy_input.length() > 0.06 else kb
 	if inp.length() > 1.0:
 		inp = inp.normalized()
 
-	# Convert screen joystick input into camera-relative 3D ground direction!
-	var cam_fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw)).normalized()
-	var cam_right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)).normalized()
-	var move_dir := (cam_right * inp.x - cam_fwd * inp.y)
-	var move_mag := clampf(move_dir.length(), 0.0, 1.0)
+	var move_dir := Vector3.ZERO
+	var move_mag := 0.0
+
+	if inp.length() > 0.06:
+		# Manual stick/keyboard input immediately takes over seamlessly!
+		cancel_auto_walk()
+		var cam_fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw)).normalized()
+		var cam_right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)).normalized()
+		move_dir = (cam_right * inp.x - cam_fwd * inp.y)
+		move_mag = clampf(move_dir.length(), 0.0, 1.0)
+	elif _auto_walk_active:
+		_auto_walk_timeout -= delta
+		if _auto_walk_timeout <= 0.0:
+			cancel_auto_walk()
+		else:
+			# Update live target position if walking toward a moving cat!
+			if not _auto_interact_target.is_empty() and String(_auto_interact_target.get("kind", "")) == "cat":
+				_auto_walk_pos = cat_node.position
+			var diff := _auto_walk_pos - player_root.position
+			diff.y = 0.0
+			var d := diff.length()
+			var reach := float(_auto_interact_target.get("reach", 0.35)) if not _auto_interact_target.is_empty() else 0.35
+			if d <= reach:
+				var pending := _auto_interact_target
+				cancel_auto_walk()
+				if not pending.is_empty():
+					_execute_target(pending)
+			else:
+				move_dir = diff / d
+				move_mag = clampf(d / 1.1, 0.35, 1.0)
+
 	var moving := move_mag > 0.06
 	if moving:
 		move_dir = move_dir.normalized()
@@ -1448,13 +1749,13 @@ func _update_player_and_animation(delta: float) -> void:
 	# Drive continuous electric scooter motor sound smoothly with speed
 	SoundSynth.set_scooter_engine(ride_mode == RideMode.SCOOTER, move_mag if moving else 0.0)
 
-	var spd := 4.4 if ride_mode == RideMode.ON_FOOT else (9.6 if ride_mode == RideMode.SCOOTER else 4.8)
+	var spd := (4.8 * move_mag) if ride_mode == RideMode.ON_FOOT else ((10.0 * move_mag) if ride_mode == RideMode.SCOOTER else (5.0 * move_mag))
 	if moving:
 		var target_yaw := atan2(move_dir.x, move_dir.z)
 		if ride_mode == RideMode.ON_FOOT:
-			hero_model.rotation.y = lerp_angle(hero_model.rotation.y, target_yaw, delta * 12.0)
+			hero_model.rotation.y = lerp_angle(hero_model.rotation.y, target_yaw, delta * 13.0)
 		else:
-			player_root.rotation.y = lerp_angle(player_root.rotation.y, target_yaw, delta * 7.5)
+			player_root.rotation.y = lerp_angle(player_root.rotation.y, target_yaw, delta * 8.0)
 
 		var cand_x := player_root.position.x + move_dir.x * spd * delta
 		var cand_z := player_root.position.z + move_dir.z * spd * delta
@@ -1475,14 +1776,10 @@ func _update_player_and_animation(delta: float) -> void:
 				_oar_audio_acc = 0.0
 				SoundSynth.play_splash()
 		else:
-			if not _is_blocked_on_land(cand_x, cand_z):
-				player_root.position.x = cand_x
-				player_root.position.z = cand_z
-			elif not _is_blocked_on_land(cand_x, player_root.position.z):
-				player_root.position.x = cand_x
-			elif not _is_blocked_on_land(player_root.position.x, cand_z):
-				player_root.position.z = cand_z
-		walk_phase += delta * (11.0 if ride_mode == RideMode.ON_FOOT else 7.0)
+			var resolved := _resolve_land_move(player_root.position.x, player_root.position.z, cand_x, cand_z)
+			player_root.position.x = resolved.x
+			player_root.position.z = resolved.y
+		walk_phase += delta * ((11.2 * maxf(0.55, move_mag)) if ride_mode == RideMode.ON_FOOT else 7.0)
 		if ride_mode == RideMode.ON_FOOT and jump_y <= 0.02:
 			var cur_step := int(floor(walk_phase / PI))
 			if cur_step != _step_idx:
@@ -1506,9 +1803,9 @@ func _update_player_and_animation(delta: float) -> void:
 		var px := player_root.position.x
 		var pz := player_root.position.z
 		var ground := get_terrain_height(px, pz)
-		if px >= 5.6 and px <= 9.6 and absf(pz + 0.4) <= 1.25:
+		if px >= 5.6 and px <= 9.6 and absf(pz + 0.4) <= 1.30:
 			ground = maxf(ground, 0.02)
-		if px >= -6.2 and px <= 2.4 and absf(pz + 22.2) <= 1.6:
+		if px >= -6.2 and px <= 2.4 and absf(pz + 22.2) <= 1.65:
 			var bt := clampf((px + 6.2) / 8.6, 0.0, 1.0)
 			ground = maxf(ground, sin(bt * PI) * 1.28)
 		player_root.position.y = ground + jump_y
@@ -1564,13 +1861,15 @@ func _update_plots(delta: float) -> void:
 			_rebuild_plot_crop_meshes(i, cid)
 
 		var holder: Node3D = vis["holder"]
-		var badge: Label3D = vis["badge"]
+		var badge: Node3D = vis["badge"]
 		if cid != "":
 			var prog := float(st["progress"])
-			var sc := lerpf(0.32, 1.05, prog)
+			var sc := lerpf(0.32, 1.06, prog)
 			holder.scale = Vector3(sc, sc, sc)
 			badge.visible = prog >= 1.0
-			badge.position.y = 1.15 + sin(_anim_t * 4.0 + float(i)) * 0.09
+			badge.position.y = 0.88 + sin(_anim_t * 3.6 + float(i)) * 0.10
+			var pulse := 0.85 + sin(_anim_t * 5.0 + float(i)) * 0.22
+			badge.scale = Vector3(pulse, pulse, pulse)
 		else:
 			badge.visible = false
 
@@ -1643,7 +1942,6 @@ func _update_animals(delta: float) -> void:
 			n.position.y = WATER_Y + sin(_anim_t * 3.0 + float(wf["phase"])) * 0.035
 			n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.z), delta * 4.5)
 
-	# Moored boat gentle bob & laundry wind flutter
 	if ride_mode != RideMode.BOAT:
 		boat_node.position.y = WATER_Y + sin(_anim_t * 2.2) * 0.04
 		boat_node.rotation.z = sin(_anim_t * 1.8) * 0.035
@@ -1651,7 +1949,6 @@ func _update_animals(delta: float) -> void:
 	for idx in range(laundry_items.size()):
 		laundry_items[idx].rotation.x = sin(_anim_t * 2.3 + float(idx) * 0.7) * 0.16 + 0.08
 
-	# NPC subtle lively head turn toward player when nearby
 	for nd in npcs:
 		var nn: Node3D = nd["node"]
 		if nn.position.distance_to(player_root.position) < 6.0:
@@ -1659,6 +1956,19 @@ func _update_animals(delta: float) -> void:
 			nn.rotation.y = lerp_angle(nn.rotation.y, atan2(d.x, d.z), delta * 3.5)
 
 func _update_particles(delta: float) -> void:
+	# Tap-to-walk glowing ripple ring animation
+	if tap_marker and tap_marker.visible:
+		_tap_marker_age += delta
+		if _auto_walk_active:
+			var p := 0.88 + sin(_anim_t * 7.0) * 0.14
+			tap_marker.scale = Vector3(p, 1.0, p)
+		else:
+			var fade := clampf(1.0 - _tap_marker_age * 2.2, 0.0, 1.0)
+			var sc := 1.0 + _tap_marker_age * 1.4
+			tap_marker.scale = Vector3(sc, 1.0, sc)
+			if fade <= 0.02:
+				tap_marker.visible = false
+
 	# Boat wake rings expand & fade
 	for i in range(wake_rings.size() - 1, -1, -1):
 		var wr: Dictionary = wake_rings[i]
@@ -1672,6 +1982,27 @@ func _update_particles(delta: float) -> void:
 		if a >= 1.4:
 			n.queue_free()
 			wake_rings.remove_at(i)
+
+	# Daytime fluttering sunlit summer butterflies!
+	var show_bf := (not GameState.is_night()) and GameState.season_idx <= 2 and GameState.weather != "rain"
+	for bf in butterflies:
+		var bn: Node3D = bf["node"]
+		bn.visible = show_bf
+		if show_bf:
+			var t := _anim_t * float(bf["spd"]) + float(bf["phase"])
+			var b: Vector3 = bf["base"]
+			var rad: float = bf["rad"]
+			var nx := b.x + sin(t) * rad
+			var nz := b.z + cos(t * 0.85) * rad
+			var ny := b.y + sin(t * 2.7) * 0.35
+			var prev := bn.position
+			bn.position = Vector3(nx, ny, nz)
+			var vel := bn.position - prev
+			if vel.length() > 0.001:
+				bn.rotation.y = atan2(vel.x, vel.z)
+			var flap := sin(_anim_t * 16.0 + float(bf["phase"])) * 0.72
+			(bf["wl"] as Node3D).rotation.z = flap
+			(bf["wr"] as Node3D).rotation.z = -flap
 
 	# Night glowing 3D fireflies
 	var show_ff := (GameState.is_night() or GameState.is_sunset()) and GameState.season_idx <= 1 and GameState.weather != "rain"
@@ -1722,60 +2053,60 @@ func _update_day_night_and_season(force: bool) -> void:
 	var is_rain := GameState.weather == "rain"
 	mat_lib.update_season_and_weather(GameState.season_idx, is_rain)
 
-	# Calibrated 24-hour Studio Ghibli lighting (vivid & unclipped under gl_compatibility!)
+	# Luminous Makoto Shinkai / Studio Ghibli 24-hour palette!
 	var night_f := 0.0
 	var sunset_f := 0.0
-	var sun_col := Color(1.0, 0.95, 0.86)
-	var sun_energy := 0.76
-	var amb_col := Color(0.58, 0.70, 0.84)
-	var amb_energy := 0.38
-	var zenith := Color(0.16, 0.50, 0.88)
-	var horizon := Color(0.62, 0.84, 0.96)
-	var cloud_lit := Color(1.0, 0.99, 0.95)
-	var cloud_sh := Color(0.68, 0.80, 0.92)
-	var water_sky := Color(0.16, 0.54, 0.68)
-	var sun_elev := -44.0
-	var sun_azim := -36.0
+	var sun_col := Color(1.0, 0.96, 0.86)
+	var sun_energy := 1.16
+	var amb_col := Color(0.56, 0.76, 0.95)
+	var amb_energy := 0.42
+	var zenith := Color(0.05, 0.34, 0.86)
+	var horizon := Color(0.34, 0.72, 0.96)
+	var cloud_lit := Color(1.0, 0.99, 0.96)
+	var cloud_sh := Color(0.62, 0.76, 0.92)
+	var water_sky := Color(0.18, 0.58, 0.82)
+	var sun_elev := -42.0
+	var sun_azim := -34.0
 
 	if h >= 19.2 or h < 5.2:
 		night_f = 1.0
-		sun_col = Color(0.56, 0.68, 0.92)
-		sun_energy = 0.32
-		amb_col = Color(0.24, 0.34, 0.54)
-		amb_energy = 0.36
+		sun_col = Color(0.58, 0.72, 0.96)
+		sun_energy = 0.36
+		amb_col = Color(0.24, 0.36, 0.58)
+		amb_energy = 0.42
 		zenith = Color(0.04, 0.08, 0.22)
-		horizon = Color(0.11, 0.19, 0.36)
-		cloud_lit = Color(0.24, 0.34, 0.54)
+		horizon = Color(0.11, 0.20, 0.38)
+		cloud_lit = Color(0.24, 0.35, 0.56)
 		cloud_sh = Color(0.10, 0.16, 0.30)
-		water_sky = Color(0.10, 0.22, 0.42)
+		water_sky = Color(0.12, 0.26, 0.48)
 		sun_elev = -42.0
 		sun_azim = 32.0
 	elif h >= 16.5 and h < 19.2:
 		sunset_f = clampf((h - 16.5) / 1.4, 0.0, 1.0)
 		night_f = clampf((h - 17.9) / 1.3, 0.0, 1.0)
-		sun_col = Color(1.0, 0.95, 0.86).lerp(Color(1.0, 0.58, 0.30), sunset_f).lerp(Color(0.56, 0.68, 0.92), night_f)
-		sun_energy = lerpf(lerpf(0.76, 0.68, sunset_f), 0.32, night_f)
-		amb_col = Color(0.58, 0.70, 0.84).lerp(Color(0.68, 0.48, 0.44), sunset_f).lerp(Color(0.24, 0.34, 0.54), night_f)
-		amb_energy = lerpf(0.38, 0.36, night_f)
-		zenith = Color(0.16, 0.50, 0.88).lerp(Color(0.24, 0.32, 0.62), sunset_f).lerp(Color(0.04, 0.08, 0.22), night_f)
-		horizon = Color(0.62, 0.84, 0.96).lerp(Color(0.96, 0.54, 0.34), sunset_f).lerp(Color(0.11, 0.19, 0.36), night_f)
-		cloud_lit = Color(1.0, 0.99, 0.95).lerp(Color(1.0, 0.76, 0.52), sunset_f).lerp(Color(0.24, 0.34, 0.54), night_f)
-		cloud_sh = Color(0.68, 0.80, 0.92).lerp(Color(0.52, 0.38, 0.52), sunset_f).lerp(Color(0.10, 0.16, 0.30), night_f)
-		water_sky = Color(0.16, 0.54, 0.68).lerp(Color(0.66, 0.40, 0.32), sunset_f).lerp(Color(0.10, 0.22, 0.42), night_f)
-		sun_elev = lerpf(-44.0, -16.0, sunset_f)
-		sun_azim = lerpf(-36.0, -76.0, sunset_f)
+		sun_col = Color(1.0, 0.96, 0.86).lerp(Color(1.0, 0.60, 0.32), sunset_f).lerp(Color(0.58, 0.72, 0.96), night_f)
+		sun_energy = lerpf(lerpf(1.02, 0.86, sunset_f), 0.36, night_f)
+		amb_col = Color(0.58, 0.78, 0.96).lerp(Color(0.76, 0.54, 0.48), sunset_f).lerp(Color(0.24, 0.36, 0.58), night_f)
+		amb_energy = lerpf(0.50, 0.42, night_f)
+		zenith = Color(0.10, 0.46, 0.90).lerp(Color(0.22, 0.34, 0.66), sunset_f).lerp(Color(0.04, 0.08, 0.22), night_f)
+		horizon = Color(0.68, 0.91, 0.99).lerp(Color(0.98, 0.58, 0.36), sunset_f).lerp(Color(0.11, 0.20, 0.38), night_f)
+		cloud_lit = Color(1.0, 0.99, 0.96).lerp(Color(1.0, 0.78, 0.54), sunset_f).lerp(Color(0.24, 0.35, 0.56), night_f)
+		cloud_sh = Color(0.72, 0.84, 0.96).lerp(Color(0.56, 0.40, 0.54), sunset_f).lerp(Color(0.10, 0.16, 0.30), night_f)
+		water_sky = Color(0.46, 0.80, 0.96).lerp(Color(0.78, 0.48, 0.36), sunset_f).lerp(Color(0.12, 0.26, 0.48), night_f)
+		sun_elev = lerpf(-42.0, -16.0, sunset_f)
+		sun_azim = lerpf(-34.0, -76.0, sunset_f)
 	elif h >= 5.2 and h < 8.5:
 		var m := 1.0 - clampf((h - 5.2) / 3.3, 0.0, 1.0)
-		sun_col = Color(1.0, 0.95, 0.86).lerp(Color(1.0, 0.78, 0.62), m)
-		sun_energy = lerpf(0.76, 0.60, m)
-		horizon = Color(0.62, 0.84, 0.96).lerp(Color(0.94, 0.76, 0.70), m)
-		sun_elev = lerpf(-44.0, -24.0, m)
-		sun_azim = lerpf(-36.0, 52.0, m)
+		sun_col = Color(1.0, 0.96, 0.86).lerp(Color(1.0, 0.80, 0.64), m)
+		sun_energy = lerpf(1.02, 0.76, m)
+		horizon = Color(0.68, 0.91, 0.99).lerp(Color(0.96, 0.80, 0.72), m)
+		sun_elev = lerpf(-42.0, -24.0, m)
+		sun_azim = lerpf(-34.0, 52.0, m)
 
 	if is_rain:
-		sun_energy *= 0.62
-		zenith = zenith.lerp(Color(0.42, 0.49, 0.56), 0.65)
-		horizon = horizon.lerp(Color(0.60, 0.66, 0.72), 0.65)
+		sun_energy *= 0.66
+		zenith = zenith.lerp(Color(0.46, 0.54, 0.62), 0.62)
+		horizon = horizon.lerp(Color(0.66, 0.72, 0.78), 0.62)
 
 	sun_light.rotation_degrees = Vector3(sun_elev, sun_azim, 0.0)
 	sun_light.light_color = sun_col
@@ -1791,10 +2122,10 @@ func _update_day_night_and_season(force: bool) -> void:
 	mat_lib.sky_mat.set_shader_parameter("cloud_shade_color", Vector3(cloud_sh.r, cloud_sh.g, cloud_sh.b))
 	mat_lib.sky_mat.set_shader_parameter("sun_dir", sdir)
 	mat_lib.sky_mat.set_shader_parameter("night_amount", night_f)
-	mat_lib.sky_mat.set_shader_parameter("cloud_cover", 0.34 if is_rain else 0.54)
+	mat_lib.sky_mat.set_shader_parameter("cloud_cover", 0.34 if is_rain else 0.46)
 
 	mat_lib.water_mat.set_shader_parameter("sky_reflect_color", water_sky)
-	mat_lib.water_mat.set_shader_parameter("sun_sparkle", 0.14 if (night_f > 0.5 or is_rain) else 0.34)
+	mat_lib.water_mat.set_shader_parameter("sun_sparkle", 0.16 if (night_f > 0.5 or is_rain) else 0.52)
 
 	var glow_f := maxf(night_f, sunset_f * 0.75)
 	mat_lib.update_night_glow(glow_f, ride_mode == RideMode.SCOOTER)
@@ -1808,14 +2139,14 @@ func _update_proximity_prompt() -> void:
 	plot_ring.visible = false
 	if ride_mode == RideMode.SCOOTER:
 		_current_target = {}
-		prompt_updated.emit("骑小电驴兜风中（沿乡道探索稻田与石拱桥 · 右键下车）", true, "scooter")
+		prompt_updated.emit("小电驴兜风中 · 轻点乡道或左划骑行", true, "scooter", "下车")
 		return
 	if ride_mode == RideMode.BOAT:
 		_current_target = {}
 		if player_root.position.distance_to(DOCK_POS) < 5.5:
-			prompt_updated.emit("已靠近木栈道 · 点击「靠岸」下船", true, "boat_dock")
+			prompt_updated.emit("已靠近木栈道 · 点「靠岸」下船", true, "boat_dock", "靠岸")
 		else:
-			prompt_updated.emit("荷塘泛舟中 · 点击「垂钓」可在小船上甩竿", true, "boat_fish")
+			prompt_updated.emit("荷塘泛舟中 · 轻点水面划船 · 点「垂钓」甩竿", true, "boat_fish", "垂钓")
 		return
 
 	var pos := player_root.position
@@ -1829,82 +2160,88 @@ func _update_proximity_prompt() -> void:
 			var st: Dictionary = GameState.plot_states[i]
 			var cid := String(st["crop"])
 			var lbl := ""
+			var btn := "照料"
 			if cid != "" and float(st["progress"]) >= 1.0:
 				lbl = "★ 采摘成熟「%s」" % GameState.get_item_name(cid)
+				btn = "采摘"
 			elif not bool(st["tilled"]):
-				lbl = "◆ 挥锄翻松第 %d 块菜畦" % (i + 1)
+				lbl = "◆ 翻松第 %d 块菜畦" % (i + 1)
+				btn = "松土"
 			elif cid == "":
-				lbl = "✿ 播下「%s」（%d 铜钱）" % [GameState.get_item_name(GameState.selected_seed), int(GameState.CROPS[GameState.selected_seed]["seed_cost"])]
+				lbl = "✿ 播下「%s」（%d钱）" % [GameState.get_item_name(GameState.selected_seed), int(GameState.CROPS[GameState.selected_seed]["seed_cost"])]
+				btn = "播种"
 			elif not bool(st["watered"]):
-				lbl = "● 提蓝色水壶浇水（%d%%）" % int(float(st["progress"]) * 100.0)
+				lbl = "● 浇水加速成长（%d%%）" % int(float(st["progress"]) * 100.0)
+				btn = "浇水"
 			else:
 				lbl = "✿ 「%s」成长中（%d%%）" % [GameState.get_item_name(cid), int(float(st["progress"]) * 100.0)]
-			best = {"kind": "plot", "idx": i, "label": lbl}
+				btn = "查看"
+			best = {"kind": "plot", "idx": i, "label": lbl, "btn": btn}
 
 	var dc := pos.distance_to(cat_node.position)
-	if dc < 2.2 and dc < best_d:
+	if dc < 2.25 and dc < best_d:
 		best_d = dc
-		best = {"kind": "cat", "label": "♥ 蹲下轻抚小白猫" + ("（喂腊鱼干）" if GameState.get_item_count("dried_fish") > 0 else "")}
+		best = {"kind": "cat", "label": "♥ 轻抚小白猫" + ("（喂鱼干）" if GameState.get_item_count("dried_fish") > 0 else ""), "btn": "撸猫"}
 
 	var ds := pos.distance_to(scooter_node.position)
-	if ds < 2.4 and ds < best_d:
+	if ds < 2.45 and ds < best_d:
 		best_d = ds
-		best = {"kind": "scooter", "label": "▶ 骑上小电驴沿稻田乡道兜风"}
+		best = {"kind": "scooter", "label": "▶ 骑上小电驴沿稻田乡道兜风", "btn": "骑车"}
 
 	var db := pos.distance_to(boat_node.position)
 	if db < 3.6 and db < best_d:
 		best_d = db
-		best = {"kind": "boat", "label": "▶ 登船摇橹泛舟荷塘"}
+		best = {"kind": "boat", "label": "▶ 登船摇橹泛舟荷塘", "btn": "登船"}
 
 	var df := pos.distance_to(DOCK_POS)
 	if df < 2.5 and df < best_d:
 		best_d = df
-		best = {"kind": "dock_fish", "label": "◆ 在荷塘木栈道甩竿钓鱼"}
+		best = {"kind": "dock_fish", "label": "◆ 在荷塘木栈道甩竿钓鱼", "btn": "垂钓"}
 
 	var dst := pos.distance_to(STOVE_POS)
 	if dst < 2.5 and dst < best_d:
 		best_d = dst
-		best = {"kind": "stove", "label": "☀ 农家土灶生火炒菜"}
+		best = {"kind": "stove", "label": "☀ 农家土灶生火炒菜", "btn": "炒菜"}
 
 	var dt := pos.distance_to(STONE_TABLE_POS)
 	if dt < 2.5 and dt < best_d:
 		best_d = dt
-		best = {"kind": "table", "label": "✿ 石桌吃西瓜喝凉茶恢复体力"}
+		best = {"kind": "table", "label": "✿ 石桌吃西瓜喝凉茶恢复体力", "btn": "吃瓜"}
 
 	var dr := pos.distance_to(DRYING_POS)
 	if dr < 2.7 and dr < best_d:
 		best_d = dr
-		best = {"kind": "drying", "label": "❖ 竹架晒网（摊鱼晾晒 / 收干货）"}
+		best = {"kind": "drying", "label": "❖ 竹架晒网（晒腊鱼 / 收干货）", "btn": "晒货"}
 
 	if chicken_eggs_ready > 0:
 		var de := pos.distance_to(chicken_egg_node.position)
-		if de < 2.2 and de < best_d:
+		if de < 2.25 and de < best_d:
 			best_d = de
-			best = {"kind": "chicken_egg", "label": "● 拾取新鲜土鸡蛋（%d 枚）" % chicken_eggs_ready}
+			best = {"kind": "chicken_egg", "label": "● 拾取新鲜土鸡蛋（%d 枚）" % chicken_eggs_ready, "btn": "捡蛋"}
 
 	if duck_eggs_ready > 0:
 		var dde := pos.distance_to(duck_egg_node.position)
-		if dde < 2.4 and dde < best_d:
+		if dde < 2.45 and dde < best_d:
 			best_d = dde
-			best = {"kind": "duck_egg", "label": "● 拾取柳岸青壳鸭蛋（%d 枚）" % duck_eggs_ready}
+			best = {"kind": "duck_egg", "label": "● 拾取柳岸青壳鸭蛋（%d 枚）" % duck_eggs_ready, "btn": "捡蛋"}
 
 	for nd in npcs:
 		var nn: Node3D = nd["node"]
 		var dn := pos.distance_to(nn.position)
-		if dn < 2.6 and dn < best_d:
+		if dn < 2.65 and dn < best_d:
 			best_d = dn
-			best = {"kind": "npc", "data": nd, "label": "♪ 与「%s」聊天" % String(nd["name"])}
+			best = {"kind": "npc", "data": nd, "label": "♪ 与「%s」聊天" % String(nd["name"]), "btn": "对话"}
 
 	var dh := pos.distance_to(FARMHOUSE_DOOR_POS)
 	if dh < 2.4 and dh < best_d:
 		best_d = dh
-		best = {"kind": "farmhouse", "label": "☀ 回白墙黛瓦老屋歇息到次日清晨"}
+		best = {"kind": "farmhouse", "label": "☀ 回白墙黛瓦老屋歇息至清晨", "btn": "休息"}
 
 	_current_target = best
 	if best.is_empty():
-		prompt_updated.emit("左摇杆自由漫步 · 划屏 360° 转视角 · 靠近菜畦/小猫/电驴/木栈道互动", false, "foot")
+		prompt_updated.emit("", false, "foot", "互动")
 	else:
 		if String(best["kind"]) == "plot":
-			plot_ring.position = PLOT_POSITIONS[int(best["idx"])] + Vector3(0, 0.16, 0)
+			plot_ring.position = PLOT_POSITIONS[int(best["idx"])] + Vector3(0, 0.14, 0)
 			plot_ring.visible = true
-		prompt_updated.emit(String(best["label"]), true, "foot")
+		prompt_updated.emit(String(best["label"]), true, "foot", String(best["btn"]))
