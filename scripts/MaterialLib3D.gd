@@ -2,11 +2,15 @@ class_name MaterialLib3D
 extends RefCounted
 
 var surface_shader: Shader
+var ink_outline_shader: Shader
 var foliage_shader: Shader
 var terrain_shader: Shader
 var water_shader: Shader
 var sky_shader: Shader
 var contact_shadow_shader: Shader
+
+var ink_mat_arch: ShaderMaterial
+var ink_mat_char: ShaderMaterial
 
 var mats: Dictionary = {}
 var _solid_cache: Dictionary = {}
@@ -16,24 +20,43 @@ var terrain_mat: ShaderMaterial
 var water_mat: ShaderMaterial
 var sky_mat: ShaderMaterial
 var window_mat: ShaderMaterial
+var lattice_mat: ShaderMaterial
 var lantern_mat: ShaderMaterial
 var headlight_mat: ShaderMaterial
 var soil_dry_mat: ShaderMaterial
 var soil_wet_mat: ShaderMaterial
+var cloud_card_mat: StandardMaterial3D
 
 func _init() -> void:
 	surface_shader        = load("res://shaders/ghibli_surface_3d.gdshader")
+	ink_outline_shader    = load("res://shaders/ink_outline.gdshader")
 	foliage_shader        = load("res://shaders/ghibli_foliage_card.gdshader")
 	terrain_shader        = load("res://shaders/ghibli_terrain.gdshader")
 	water_shader          = load("res://shaders/ghibli_water_3d.gdshader")
 	sky_shader            = load("res://shaders/ghibli_sky.gdshader")
 	contact_shadow_shader = load("res://shaders/contact_shadow.gdshader")
+
+	# Delicate Style-4 warm sepia-brown 3D ink outline passes!
+	ink_mat_arch = ShaderMaterial.new()
+	ink_mat_arch.shader = ink_outline_shader
+	ink_mat_arch.set_shader_parameter("ink_color", Color(0.22, 0.16, 0.11))
+	ink_mat_arch.set_shader_parameter("outline_scale", 0.0014)
+	ink_mat_arch.set_shader_parameter("min_width", 0.005)
+	ink_mat_arch.set_shader_parameter("max_width", 0.017)
+
+	ink_mat_char = ShaderMaterial.new()
+	ink_mat_char.shader = ink_outline_shader
+	ink_mat_char.set_shader_parameter("ink_color", Color(0.24, 0.16, 0.11))
+	ink_mat_char.set_shader_parameter("outline_scale", 0.0011)
+	ink_mat_char.set_shader_parameter("min_width", 0.004)
+	ink_mat_char.set_shader_parameter("max_width", 0.012)
+
 	_build_all_materials()
 
 func _tex(fname: String) -> Texture2D:
 	return load("res://assets/textures3d/" + fname) as Texture2D
 
-func _surf(albedo_file: String, normal_file: String = "", tint: Color = Color.WHITE, uv_sc: float = 1.0, rough: float = 0.82, metal: float = 0.0, emit_col: Color = Color.BLACK, emit_str: float = 0.0, rim: float = 0.08, ground_ao: float = 0.0) -> ShaderMaterial:
+func _surf(albedo_file: String, normal_file: String = "", tint: Color = Color.WHITE, uv_sc: float = 1.0, rough: float = 0.84, metal: float = 0.0, emit_col: Color = Color.BLACK, emit_str: float = 0.0, rim: float = 0.10, ground_ao: float = 0.0, ink_pass: ShaderMaterial = null) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = surface_shader
 	if albedo_file != "":
@@ -54,6 +77,8 @@ func _surf(albedo_file: String, normal_file: String = "", tint: Color = Color.WH
 	m.set_shader_parameter("emit_strength", emit_str)
 	m.set_shader_parameter("rim_boost", rim)
 	m.set_shader_parameter("ground_ao", ground_ao)
+	if ink_pass != null:
+		m.next_pass = ink_pass
 	return m
 
 func make_contact_shadow_mat(alpha: float = 0.42) -> ShaderMaterial:
@@ -62,12 +87,12 @@ func make_contact_shadow_mat(alpha: float = 0.42) -> ShaderMaterial:
 		return _shadow_mat_cache[key]
 	var m := ShaderMaterial.new()
 	m.shader = contact_shadow_shader
-	m.set_shader_parameter("shadow_tint", Color(0.11, 0.15, 0.11))
+	m.set_shader_parameter("shadow_tint", Color(0.14, 0.15, 0.10))
 	m.set_shader_parameter("shadow_alpha", alpha)
 	_shadow_mat_cache[key] = m
 	return m
 
-func make_foliage_card_mat(card_file: String, anchor_mode: int, wind_str: float = 0.13, tint: Color = Color.WHITE) -> ShaderMaterial:
+func make_foliage_card_mat(card_file: String, anchor_mode: int, wind_str: float = 0.11, tint: Color = Color.WHITE) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = foliage_shader
 	m.set_shader_parameter("card_tex", _tex(card_file))
@@ -79,38 +104,41 @@ func make_foliage_card_mat(card_file: String, anchor_mode: int, wind_str: float 
 	return m
 
 func _build_all_materials() -> void:
-	# 1. Architecture & Props calibrated directly to photo-1.jpg's warm film watercolor palette (zero blown-out whites!)
-	mats["mat_wall"]        = _surf("tex_white_wall.jpg", "tex_white_wall_normal.png", Color(0.95, 0.94, 0.90), 1.0, 0.90, 0.0, Color.BLACK, 0.0, 0.06, 0.24)
-	mats["mat_roof"]        = _surf("tex_roof_tiles.jpg", "tex_roof_tiles_normal.png", Color(0.84, 0.88, 0.90), 1.0, 0.78, 0.0, Color.BLACK, 0.0, 0.08, 0.0)
-	mats["mat_wood"]        = _surf("tex_wood_planks.jpg", "tex_wood_planks_normal.png", Color(0.82, 0.73, 0.59), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.07, 0.18)
-	mats["mat_dark_wood"]   = _surf("tex_wood_planks.jpg", "tex_wood_planks_normal.png", Color(0.52, 0.39, 0.27), 1.0, 0.84, 0.0, Color.BLACK, 0.0, 0.06, 0.18)
-	mats["mat_stone"]       = _surf("tex_carved_stone.jpg", "tex_carved_stone_normal.png", Color(0.84, 0.81, 0.74), 1.0, 0.88, 0.0, Color.BLACK, 0.0, 0.07, 0.16)
-	mats["mat_bark"]        = _surf("tex_tree_bark.jpg", "tex_tree_bark_normal.png", Color(0.92, 0.84, 0.74), 1.0, 0.92, 0.0, Color.BLACK, 0.0, 0.06, 0.18)
-	mats["mat_bamboo"]      = _surf("tex_woven_bamboo.jpg", "tex_woven_bamboo_normal.png", Color(0.84, 0.78, 0.64), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.08, 0.12)
-	mats["mat_bamboo_pole"] = _surf("tex_wood_planks.jpg", "tex_wood_planks_normal.png", Color(0.80, 0.72, 0.48), 1.0, 0.78, 0.0, Color.BLACK, 0.0, 0.08, 0.16)
-	mats["mat_rope"]        = _surf("tex_woven_bamboo.jpg", "", Color(0.78, 0.70, 0.54), 1.5, 0.90)
-	mats["mat_brick"]       = _surf("tex_carved_stone.jpg", "tex_carved_stone_normal.png", Color(0.72, 0.50, 0.38), 1.2, 0.90, 0.0, Color.BLACK, 0.0, 0.06, 0.22)
-	mats["mat_soil"]        = _surf("tex_garden_soil.jpg", "tex_garden_soil_normal.png", Color(0.76, 0.68, 0.58), 1.0, 0.95, 0.0, Color.BLACK, 0.0, 0.04, 0.0)
-	mats["mat_watermelon"]  = _surf("tex_watermelon.jpg", "", Color(0.88, 0.86, 0.82), 1.0, 0.46, 0.0, Color.BLACK, 0.0, 0.12, 0.0)
+	# 1. Style-4 Hand-Painted Jiangnan Architecture & Props (with delicate warm sepia 3D ink contours!)
+	mats["mat_wall"]        = _surf("tex_white_wall.jpg", "tex_white_wall_normal.png", Color(0.96, 0.94, 0.88), 1.0, 0.90, 0.0, Color.BLACK, 0.0, 0.07, 0.22, ink_mat_arch)
+	mats["mat_roof"]        = _surf("tex_roof_tiles.jpg", "tex_roof_tiles_normal.png", Color(0.92, 0.92, 0.90), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.08, 0.0, ink_mat_arch)
+	mats["mat_wood"]        = _surf("tex_wood_planks.jpg", "tex_wood_planks_normal.png", Color(0.94, 0.86, 0.74), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.08, 0.16, ink_mat_arch)
+	mats["mat_dark_wood"]   = _surf("tex_wood_planks.jpg", "tex_wood_planks_normal.png", Color(0.62, 0.48, 0.34), 1.0, 0.84, 0.0, Color.BLACK, 0.0, 0.06, 0.16, ink_mat_arch)
+	mats["mat_stone"]       = _surf("tex_carved_stone.jpg", "tex_carved_stone_normal.png", Color(0.90, 0.87, 0.78), 1.0, 0.88, 0.0, Color.BLACK, 0.0, 0.07, 0.18, ink_mat_arch)
+	mats["mat_cobble"]      = _surf("tex_cobble_wall.jpg", "tex_cobble_wall_normal.png", Color(0.90, 0.86, 0.78), 1.0, 0.90, 0.0, Color.BLACK, 0.0, 0.06, 0.22, ink_mat_arch)
+	mats["mat_bark"]        = _surf("tex_tree_bark.jpg", "tex_tree_bark_normal.png", Color(0.96, 0.88, 0.76), 1.0, 0.92, 0.0, Color.BLACK, 0.0, 0.06, 0.18, ink_mat_arch)
+	mats["mat_bamboo"]      = _surf("tex_woven_bamboo.jpg", "tex_woven_bamboo_normal.png", Color(0.92, 0.86, 0.70), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.08, 0.10, ink_mat_char)
+	mats["mat_bamboo_pole"] = _surf("tex_wood_planks.jpg", "tex_wood_planks_normal.png", Color(0.86, 0.78, 0.54), 1.0, 0.78, 0.0, Color.BLACK, 0.0, 0.08, 0.14, ink_mat_char)
+	mats["mat_rope"]        = _surf("tex_woven_bamboo.jpg", "", Color(0.84, 0.76, 0.58), 1.5, 0.90, 0.0, Color.BLACK, 0.0, 0.06, 0.0, ink_mat_char)
+	mats["mat_brick"]       = _surf("tex_cobble_wall.jpg", "tex_cobble_wall_normal.png", Color(0.84, 0.60, 0.44), 1.2, 0.90, 0.0, Color.BLACK, 0.0, 0.06, 0.20, ink_mat_arch)
+	mats["mat_soil"]        = _surf("tex_garden_soil.jpg", "tex_garden_soil_normal.png", Color(0.82, 0.74, 0.64), 1.0, 0.95, 0.0, Color.BLACK, 0.0, 0.04)
+	mats["mat_watermelon"]  = _surf("tex_watermelon.jpg", "", Color(0.90, 0.88, 0.82), 1.0, 0.46, 0.0, Color.BLACK, 0.0, 0.12, 0.0, ink_mat_char)
 
-	# Authentic dark recessed interior windows in daytime (zero cartoon cyan glare!), warm amber glow at dusk/night!
-	window_mat = _surf("", "", Color(0.11, 0.16, 0.15), 1.0, 0.18, 0.10, Color(1.0, 0.74, 0.34), 0.0, 0.10)
-	lantern_mat = _surf("", "", Color(0.88, 0.80, 0.62), 1.0, 0.50, 0.0, Color(1.0, 0.74, 0.30), 0.12, 0.10)
-	headlight_mat = _surf("", "", Color(0.86, 0.84, 0.76), 1.0, 0.24, 0.0, Color(1.0, 0.88, 0.58), 0.10, 0.12)
-	mats["mat_window_glass"] = window_mat
-	mats["mat_lantern_glow"] = lantern_mat
-	mats["mat_headlight"]    = headlight_mat
+	# Carved Traditional Wooden Lattice Windows + Cozy Shaded Interior Glass (glows golden amber at dusk & night!)
+	lattice_mat = _surf("tex_window_lattice.jpg", "tex_window_lattice_normal.png", Color(0.94, 0.88, 0.78), 1.0, 0.76, 0.0, Color(1.0, 0.74, 0.34), 0.0, 0.08, 0.0, ink_mat_char)
+	window_mat  = _surf("", "", Color(0.16, 0.13, 0.10), 1.0, 0.22, 0.08, Color(1.0, 0.74, 0.34), 0.0, 0.08)
+	lantern_mat = _surf("", "", Color(0.92, 0.84, 0.64), 1.0, 0.50, 0.0, Color(1.0, 0.74, 0.30), 0.12, 0.10, 0.0, ink_mat_char)
+	headlight_mat = _surf("", "", Color(0.88, 0.86, 0.76), 1.0, 0.24, 0.0, Color(1.0, 0.88, 0.58), 0.10, 0.12)
+	mats["mat_window_lattice"] = lattice_mat
+	mats["mat_window_glass"]   = window_mat
+	mats["mat_lantern_glow"]   = lantern_mat
+	mats["mat_headlight"]      = headlight_mat
 
-	# Warm organic peach-bisque skin & warm soft cream cat fur (zero stark white blowout!)
-	mats["mat_face_hero"]    = _surf("face_hero.jpg", "", Color(0.98, 0.95, 0.92), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.10)
-	mats["mat_face_cat"]     = _surf("face_cat.jpg", "", Color(0.96, 0.95, 0.92), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.12)
-	mats["mat_face_grandma"] = _surf("face_grandma.jpg", "", Color(0.98, 0.95, 0.92), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.10)
-	mats["mat_face_npc"]     = _surf("face_npc.jpg", "", Color(0.96, 0.92, 0.88), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.10)
-	mats["mat_scooter_black"] = _surf("", "", Color(0.16, 0.17, 0.19), 1.0, 0.42, 0.18, Color.BLACK, 0.0, 0.18)
+	# Style-4 Warm Anime-Storybook Cast Face Decals (matched directly to sculpted skin & cream cat fur!)
+	mats["mat_face_hero"]    = _surf("face_hero.jpg", "", Color(0.98, 0.96, 0.94), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	mats["mat_face_cat"]     = _surf("face_cat.jpg", "", Color(0.98, 0.97, 0.95), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.12, 0.0, ink_mat_char)
+	mats["mat_face_grandma"] = _surf("face_grandma.jpg", "", Color(0.98, 0.96, 0.94), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	mats["mat_face_npc"]     = _surf("face_npc.jpg", "", Color(0.98, 0.96, 0.94), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	mats["mat_scooter_black"] = _surf("", "", Color(0.18, 0.19, 0.21), 1.0, 0.42, 0.18, Color.BLACK, 0.0, 0.18, 0.0, ink_mat_char)
 
 	# Rich organic garden soil dry & wet variants
-	soil_dry_mat = _surf("tex_garden_soil.jpg", "tex_garden_soil_normal.png", Color(0.72, 0.62, 0.50), 1.8, 0.95, 0.0, Color.BLACK, 0.0, 0.04)
-	soil_wet_mat = _surf("tex_garden_soil.jpg", "tex_garden_soil_normal.png", Color(0.42, 0.34, 0.25), 1.8, 0.48, 0.0, Color.BLACK, 0.0, 0.06)
+	soil_dry_mat = _surf("tex_garden_soil.jpg", "tex_garden_soil_normal.png", Color(0.84, 0.74, 0.60), 1.8, 0.95, 0.0, Color.BLACK, 0.0, 0.04)
+	soil_wet_mat = _surf("tex_garden_soil.jpg", "tex_garden_soil_normal.png", Color(0.48, 0.38, 0.28), 1.8, 0.48, 0.0, Color.BLACK, 0.0, 0.06)
 
 	# Terrain 4-layer splatting ShaderMaterial
 	terrain_mat = ShaderMaterial.new()
@@ -131,41 +159,40 @@ func _build_all_materials() -> void:
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = sky_shader
 
+	# Towering Hand-Painted Style-4 Horizon Cumulus Cloud Billboards!
+	cloud_card_mat = StandardMaterial3D.new()
+	cloud_card_mat.albedo_texture = _tex("card_cumulus_cloud.png")
+	cloud_card_mat.albedo_color = Color(0.98, 0.95, 0.88, 0.94)
+	cloud_card_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_card_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cloud_card_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cloud_card_mat.disable_fog = true
+
 func _get_styled_solid(orig: StandardMaterial3D) -> ShaderMaterial:
 	var c := orig.albedo_color
-	# Film-calibrated natural watercolor tone mapping (eliminates neon plastic barrels/crops & blinding whites!)
 	var lum := c.r * 0.299 + c.g * 0.587 + c.b * 0.114
 	var desat := Color(
-		lerpf(lum, c.r, 0.74),
-		lerpf(lum, c.g, 0.74),
-		lerpf(lum, c.b, 0.74),
+		lerpf(lum, c.r, 0.82),
+		lerpf(lum, c.g, 0.82),
+		lerpf(lum, c.b, 0.82),
 		1.0
 	)
 	var max_ch := maxf(c.r, maxf(c.g, c.b))
 	var min_ch := minf(c.r, minf(c.g, c.b))
-	# Weather electric-blue plastic barrels/buckets into photo-1.jpg dusty slate-blue!
 	if c.b > 0.52 and c.b > c.r * 1.75 and c.b > c.g * 1.15:
-		desat = Color(0.24, 0.39, 0.44, 1.0)
-	# Warm pure-white shirts, cat fur & eggs into organic sunlit ivory/cream!
-	elif lum > 0.84 and (max_ch - min_ch) < 0.14:
-		desat = Color(0.84, 0.80, 0.74, 1.0)
-	# Deepen bright mint-green vegetables/crops into grounded garden foliage greens matching photo-1.jpg!
-	elif c.g > 0.52 and c.g > c.r * 1.18 and c.g > c.b * 1.15:
-		desat = Color(desat.r * 0.76, desat.g * 0.76, desat.b * 0.62, 1.0)
-	# Warm harsh skin tones slightly so faces & limbs blend seamlessly with face decals
-	elif c.r > 0.78 and c.g > 0.62 and c.b > 0.48 and c.r > c.b * 1.15:
-		desat = Color(0.84, 0.71, 0.60, 1.0)
-
+		desat = Color(0.24, 0.39, 0.46, 1.0)
+	elif lum > 0.86 and (max_ch - min_ch) < 0.12:
+		desat = Color(0.90, 0.87, 0.81, 1.0)
 	var styled_col := Color(
-		clampf(desat.r * 0.88, 0.04, 0.82),
-		clampf(desat.g * 0.87, 0.04, 0.80),
-		clampf(desat.b * 0.83, 0.04, 0.76),
+		clampf(desat.r * 0.94, 0.05, 0.88),
+		clampf(desat.g * 0.93, 0.05, 0.86),
+		clampf(desat.b * 0.89, 0.05, 0.82),
 		1.0
 	)
 	var key := "%d_%d_%d_%d" % [int(styled_col.r * 255), int(styled_col.g * 255), int(styled_col.b * 255), int(orig.roughness * 100)]
 	if _solid_cache.has(key):
 		return _solid_cache[key]
-	var m := _surf("", "", styled_col, 1.0, maxf(orig.roughness, 0.68), orig.metallic, Color.BLACK, 0.0, 0.09, 0.0)
+	var m := _surf("", "", styled_col, 1.0, maxf(orig.roughness, 0.70), orig.metallic, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
 	_solid_cache[key] = m
 	return m
 
@@ -195,6 +222,11 @@ func update_season_and_weather(season_idx: int, is_rain: bool) -> void:
 		fm.set_shader_parameter("season_idx", season_idx)
 
 func update_night_glow(glow_factor: float, scooter_on: bool) -> void:
-	window_mat.set_shader_parameter("emit_strength", lerpf(0.0, 2.20, glow_factor))
+	window_mat.set_shader_parameter("emit_strength", lerpf(0.0, 2.35, glow_factor))
+	lattice_mat.set_shader_parameter("emit_strength", lerpf(0.0, 1.25, glow_factor))
 	lantern_mat.set_shader_parameter("emit_strength", lerpf(0.08, 2.65, glow_factor))
 	headlight_mat.set_shader_parameter("emit_strength", 2.6 if (scooter_on and glow_factor > 0.25) else 0.08)
+	if cloud_card_mat:
+		var c_day := Color(0.98, 0.95, 0.86, 0.92)
+		var c_night := Color(0.18, 0.25, 0.38, 0.55)
+		cloud_card_mat.albedo_color = c_day.lerp(c_night, glow_factor)

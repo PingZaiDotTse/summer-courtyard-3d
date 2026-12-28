@@ -98,11 +98,11 @@ var drying_slots: Array = [
 
 var plot_states: Array = [
 	{"tilled": true, "crop": "bokchoy", "progress": 1.0, "watered": true},
-	{"tilled": true, "crop": "eggplant", "progress": 0.72, "watered": false},
-	{"tilled": true, "crop": "watermelon", "progress": 0.55, "watered": true},
+	{"tilled": true, "crop": "cabbage", "progress": 1.0, "watered": true},
 	{"tilled": true, "crop": "tomato", "progress": 1.0, "watered": true},
-	{"tilled": true, "crop": "cabbage", "progress": 0.85, "watered": true},
-	{"tilled": true, "crop": "scallion", "progress": 0.45, "watered": false},
+	{"tilled": true, "crop": "eggplant", "progress": 0.92, "watered": true},
+	{"tilled": true, "crop": "watermelon", "progress": 0.88, "watered": true},
+	{"tilled": true, "crop": "scallion", "progress": 0.86, "watered": false},
 	{"tilled": true, "crop": "", "progress": 0.0, "watered": false},
 	{"tilled": false, "crop": "", "progress": 0.0, "watered": false}
 ]

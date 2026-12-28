@@ -13,7 +13,7 @@ const FARMHOUSE_POS := Vector2(0.0, -9.2)
 const FARMHOUSE_DOOR_POS := Vector3(0.8, 0.0, -4.4)
 const STOVE_POS := Vector3(3.15, 0.0, -5.6)
 const SCOOTER_HOME := Vector3(1.9, 0.0, -2.5)
-const DRYING_POS := Vector3(-5.8, 0.0, 0.8)
+const DRYING_POS := Vector3(-6.4, 0.0, 1.4)
 const STONE_TABLE_POS := Vector3(-0.6, 0.0, 4.4)
 const DOCK_POS := Vector3(7.6, 0.0, -0.4)
 const BOAT_HOME := Vector3(10.6, WATER_Y, 0.6)
@@ -56,13 +56,13 @@ var held_tool_node: Node3D
 var cam_pivot: Node3D
 var camera: Camera3D
 
-# Cinematic Ghibli storybook default framing (shows courtyard, farmhouse, camphor, pond, paddies & clouds!)
-var cam_yaw: float = -0.22
-var cam_yaw_target: float = -0.22
+# Style-4 Golden-Afternoon True-3D Storybook Diorama Framing (freely 360-degree rotatable!)
+var cam_yaw: float = -0.26
+var cam_yaw_target: float = -0.26
 var cam_pitch: float = -0.20
 var cam_pitch_target: float = -0.20
-var cam_dist: float = 13.8
-var cam_dist_target: float = 13.8
+var cam_dist: float = 15.6
+var cam_dist_target: float = 15.6
 var ride_mode: int = RideMode.ON_FOOT
 var joy_input: Vector2 = Vector2.ZERO
 var walk_phase: float = 0.0
@@ -119,10 +119,11 @@ var _current_target: Dictionary = {}
 # Smooth sliding obstacle circles (x, z, radius) — snugger so walking never feels sticky!
 var obstacles: Array[Vector3] = [
 	Vector3(0.0, -9.5, 4.35),  # Main farmhouse body
-	Vector3(4.8, -9.3, 2.05),  # Kitchen wing
+	Vector3(-5.0, -9.2, 1.90), # Left shed annex wing
+	Vector3(4.8, -9.3, 2.05),  # Right kitchen wing
 	Vector3(-6.8, -6.4, 1.15), # Grand camphor trunk
 	Vector3(-0.6, 4.4, 0.98),  # Stone table
-	Vector3(-5.8, 0.8, 1.25),  # Drying pergola
+	Vector3(-6.4, 1.4, 1.25),  # Drying pergola
 	Vector3(4.4, 3.8, 0.82),   # Stone bench
 ]
 
@@ -222,13 +223,13 @@ func get_terrain_height(x: float, z: float) -> float:
 		var cf := 1.0 - (creek_d / 3.6)
 		h = minf(h, -0.95 * cf * cf)
 
-	# 4. Gentle scenic rolling Jiangnan hills enclosing the far perimeter (keep north -Z low & open like photo-1.jpg so sky & cumulus clouds shine!)
+	# 4. Sculpted layered rolling Jiangnan hills enclosing the entire valley (graceful silhouette, zero flat edge!)
 	var r := Vector2(x, z).length()
-	if r > 38.0:
-		var hf := clampf((r - 38.0) / 24.0, 0.0, 1.0)
-		var undul := 0.55 + 0.45 * sin(x * 0.09 + 0.5) * cos(z * 0.08)
-		var north_open := clampf((z + 32.0) / 26.0, 0.22, 1.0)
-		h += hf * hf * (5.2 * undul + 1.4) * north_open
+	if r > 36.0:
+		var hf := clampf((r - 36.0) / 26.0, 0.0, 1.0)
+		var ridge1 := 0.55 + 0.45 * sin(x * 0.072 + 0.6) * cos(z * 0.064 - 0.3)
+		var ridge2 := 0.50 + 0.50 * sin(x * 0.145 - z * 0.115 + 1.1)
+		h += hf * hf * (4.2 * ridge1 + 2.4 * ridge2 + 1.6)
 
 	return h
 
@@ -282,28 +283,28 @@ func _build_sky_and_lighting() -> void:
 	sky.sky_material = mat_lib.sky_mat
 	env_res.sky = sky
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env_res.ambient_light_color = Color(0.56, 0.70, 0.80)
-	env_res.ambient_light_energy = 0.58
-	# Filmic tone curve lifts shadows & midtones warmly while compressing highlights < 0.86 (zero white blowout!)
+	env_res.ambient_light_color = Color(0.62, 0.70, 0.70)
+	env_res.ambient_light_energy = 0.56
+	# Warm Filmic tone curve preserving sunlit Style-4 gouache midtones without white clipping
 	env_res.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env_res.tonemap_exposure = 0.94
-	env_res.tonemap_white = 1.70
-	# Subtle cinema film grading matching photo-1.jpg's serene natural watercolor palette
+	env_res.tonemap_white = 1.72
+	# Cohesive Style-4 warm golden-afternoon palette grading
 	env_res.adjustment_enabled = true
-	env_res.adjustment_brightness = 1.00
-	env_res.adjustment_contrast = 1.02
-	env_res.adjustment_saturation = 0.80
-	# Soft warm summer atmospheric distance mist blending far rice paddies into horizon
+	env_res.adjustment_brightness = 1.01
+	env_res.adjustment_contrast = 1.03
+	env_res.adjustment_saturation = 0.86
+	# Soft warm golden-mist atmospheric depth blending terraced paddies & distant Jiangnan mountains
 	env_res.fog_enabled = true
 	env_res.fog_mode = Environment.FOG_MODE_DEPTH
-	env_res.fog_light_color = Color(0.76, 0.88, 0.94)
-	env_res.fog_density = 0.0046
-	env_res.fog_depth_begin = 24.0
-	env_res.fog_depth_end = 94.0
-	# Disable harsh daytime bloom (dynamically enabled softly ONLY at dusk/night for lanterns!)
+	env_res.fog_light_color = Color(0.82, 0.87, 0.78)
+	env_res.fog_density = 0.0044
+	env_res.fog_depth_begin = 26.0
+	env_res.fog_depth_end = 98.0
+	# Disable harsh daytime bloom (dynamically enabled softly ONLY at dusk/night for warm lattice windows & lanterns!)
 	env_res.glow_enabled = false
-	env_res.glow_hdr_threshold = 1.30
-	env_res.glow_intensity = 0.18
+	env_res.glow_hdr_threshold = 1.28
+	env_res.glow_intensity = 0.20
 	env_res.glow_bloom = 0.04
 
 	env_node = WorldEnvironment.new()
@@ -311,13 +312,13 @@ func _build_sky_and_lighting() -> void:
 	add_child(env_node)
 
 	sun_light = DirectionalLight3D.new()
-	sun_light.light_energy = 0.94
-	sun_light.light_color = Color(1.0, 0.92, 0.78)
+	sun_light.light_energy = 1.06
+	sun_light.light_color = Color(1.0, 0.91, 0.72)
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.04
 	sun_light.shadow_normal_bias = 1.15
 	sun_light.directional_shadow_max_distance = 78.0
-	sun_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
+	sun_light.rotation_degrees = Vector3(-36.0, -32.0, 0.0)
 	add_child(sun_light)
 
 	# Warm evening/night porch & courtyard lights
@@ -465,9 +466,9 @@ func _build_architecture_and_props() -> void:
 		cl_root.add_child(pivot)
 		laundry_items.append(pivot)
 
-	# 5. Rustic Countryside Wooden Fence along the left dirt lane & rice paddy border
+	# 5. Rustic Style-4 Cobblestone Courtyard Walls & Wooden Picket Fence framing the dirt lane & garden!
 	var post_m := CylinderMesh.new()
-	post_m.top_radius = 0.05; post_m.bottom_radius = 0.06; post_m.height = 0.95
+	post_m.top_radius = 0.05; post_m.bottom_radius = 0.06; post_m.height = 0.92
 	var rail_m := BoxMesh.new()
 	rail_m.size = Vector3(0.07, 0.08, 2.3)
 	for i in range(7):
@@ -480,26 +481,159 @@ func _build_architecture_and_props() -> void:
 		pm.material_override = mat_lib.mats["mat_wood"]
 		add_child(pm)
 		if i < 6:
-			for ry in [0.35, 0.72]:
+			for ry in [0.32, 0.68]:
 				var rm := MeshInstance3D.new()
 				rm.mesh = rail_m
 				rm.position = Vector3(fx, fy + ry, fz + 1.1)
 				rm.material_override = mat_lib.mats["mat_wood"]
 				add_child(rm)
 
-	# 6. Rural Wooden Utility Poles along the distant rice paddy lane (iconic photo-1.jpg detail!)
+	# Low rustic cobblestone masonry garden walls with stone coping (iconic Style-4 courtyard perimeter!)
+	var wall_specs: Array[Array] = [
+		[Vector3(-8.6, 0.0, -13.0), Vector3(5.8, 0.88, 0.50)],  # North-west rear garden wall
+		[Vector3(9.0, 0.0, -12.6),  Vector3(5.4, 0.86, 0.50)],  # North-east pondside garden wall
+		[Vector3(-11.4, 0.0, -9.2), Vector3(0.50, 0.88, 7.6)],  # West courtyard side wall north of lane gate
+	]
+	for ws in wall_specs:
+		var wp: Vector3 = ws[0]
+		var wdim: Vector3 = ws[1]
+		var wy := get_terrain_height(wp.x, wp.z)
+		var wm := BoxMesh.new()
+		wm.size = wdim
+		var wmi := MeshInstance3D.new()
+		wmi.mesh = wm
+		wmi.position = Vector3(wp.x, wy + wdim.y * 0.48, wp.z)
+		wmi.material_override = mat_lib.mats["mat_cobble"]
+		add_child(wmi)
+		var cap := BoxMesh.new()
+		cap.size = Vector3(wdim.x + 0.10, 0.09, wdim.z + 0.10)
+		var cmi := MeshInstance3D.new()
+		cmi.mesh = cap
+		cmi.position = Vector3(wp.x, wy + wdim.y + 0.02, wp.z)
+		cmi.material_override = mat_lib.mats["mat_stone"]
+		add_child(cmi)
+
+	# Rustic timber village gate pillars flanking the west dirt lane exit!
+	var gate_post := BoxMesh.new(); gate_post.size = Vector3(0.22, 1.35, 0.22)
+	for gz in [-5.3, -0.5]:
+		var gmi := MeshInstance3D.new()
+		gmi.mesh = gate_post
+		gmi.position = Vector3(-11.4, get_terrain_height(-11.4, gz) + 0.65, gz)
+		gmi.material_override = mat_lib.mats["mat_dark_wood"]
+		add_child(gmi)
+
+	# 6. Iconic Style-4 Rural Wooden Utility Poles + Crossarms + Ceramic Insulators + Real 3D Sagging Power Lines!
+	var pole_pts: Array[Vector2] = [
+		Vector2(-15.6, -11.5),
+		Vector2(-9.8, -20.5),
+		Vector2(4.4, -21.6),
+		Vector2(17.8, -18.2)
+	]
 	var upole := CylinderMesh.new()
-	upole.top_radius = 0.08; upole.bottom_radius = 0.12; upole.height = 6.5
-	for upos in [Vector2(-16.5, -14.0), Vector2(-12.5, -24.5), Vector2(6.0, -24.0)]:
+	upole.top_radius = 0.085; upole.bottom_radius = 0.135; upole.height = 7.4
+	var xarm := BoxMesh.new(); xarm.size = Vector3(1.55, 0.11, 0.11)
+	var brace := BoxMesh.new(); brace.size = Vector3(0.58, 0.055, 0.055)
+	var insul := CylinderMesh.new(); insul.top_radius = 0.055; insul.bottom_radius = 0.068; insul.height = 0.14
+	var insul_mat := StandardMaterial3D.new(); insul_mat.albedo_color = Color(0.88, 0.87, 0.82); insul_mat.roughness = 0.4
+	var xformer := CylinderMesh.new(); xformer.top_radius = 0.22; xformer.bottom_radius = 0.22; xformer.height = 0.72
+	var xformer_mat := StandardMaterial3D.new(); xformer_mat.albedo_color = Color(0.34, 0.37, 0.39); xformer_mat.roughness = 0.65
+
+	var wire_anchors_l: Array[Vector3] = []
+	var wire_anchors_r: Array[Vector3] = []
+	for idx in range(pole_pts.size()):
+		var upos := pole_pts[idx]
 		var uh := get_terrain_height(upos.x, upos.y)
-		var up := MeshInstance3D.new()
-		up.mesh = upole
-		up.position = Vector3(upos.x, uh + 3.2, upos.y)
-		up.material_override = mat_lib.mats["mat_dark_wood"]
-		add_child(up)
+		var dir2: Vector2
+		if idx < pole_pts.size() - 1:
+			dir2 = (pole_pts[idx + 1] - upos).normalized()
+		else:
+			dir2 = (upos - pole_pts[idx - 1]).normalized()
+		var pole_yaw := atan2(dir2.x, dir2.y)
+
+		var pnode := Node3D.new()
+		pnode.position = Vector3(upos.x, uh, upos.y)
+		pnode.rotation.y = pole_yaw
+		add_child(pnode)
+
+		var up := MeshInstance3D.new(); up.mesh = upole; up.position = Vector3(0, 3.65, 0)
+		up.material_override = mat_lib.mats["mat_dark_wood"]; pnode.add_child(up)
+		var xa := MeshInstance3D.new(); xa.mesh = xarm; xa.position = Vector3(0, 6.72, 0)
+		xa.material_override = mat_lib.mats["mat_wood"]; pnode.add_child(xa)
+		for side in [-1.0, 1.0]:
+			var br := MeshInstance3D.new(); br.mesh = brace
+			br.position = Vector3(side * 0.26, 6.42, 0)
+			br.rotation.z = side * 0.75
+			br.material_override = mat_lib.mats["mat_dark_wood"]; pnode.add_child(br)
+		for ix in [-0.62, 0.0, 0.62]:
+			var im := MeshInstance3D.new(); im.mesh = insul; im.position = Vector3(ix, 6.84, 0)
+			im.material_override = insul_mat; pnode.add_child(im)
+		if idx == 2:
+			var xf := MeshInstance3D.new(); xf.mesh = xformer; xf.position = Vector3(0.26, 5.55, 0)
+			xf.material_override = xformer_mat; pnode.add_child(xf)
+
+		var xf_global := Transform3D(Basis(Vector3.UP, pole_yaw), Vector3(upos.x, uh, upos.y))
+		wire_anchors_l.append(xf_global * Vector3(-0.62, 6.90, 0.0))
+		wire_anchors_r.append(xf_global * Vector3( 0.62, 6.90, 0.0))
+
+	# Real 3D sagging catenary dark-sepia power lines between every pair of utility poles!
+	var wire_mat := StandardMaterial3D.new()
+	wire_mat.albedo_color = Color(0.18, 0.15, 0.13)
+	wire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for anchors in [wire_anchors_l, wire_anchors_r]:
+		for i in range(anchors.size() - 1):
+			var p0: Vector3 = anchors[i]
+			var p1: Vector3 = anchors[i + 1]
+			var segs := 10
+			for s in range(segs):
+				var t0 := float(s) / float(segs)
+				var t1 := float(s + 1) / float(segs)
+				var a := p0.lerp(p1, t0) - Vector3(0.0, 0.78 * 4.0 * t0 * (1.0 - t0), 0.0)
+				var b := p0.lerp(p1, t1) - Vector3(0.0, 0.78 * 4.0 * t1 * (1.0 - t1), 0.0)
+				var mid := (a + b) * 0.5
+				var diff := b - a
+				var seg_len := diff.length()
+				if seg_len < 0.01:
+					continue
+				var wm := CylinderMesh.new()
+				wm.top_radius = 0.022; wm.bottom_radius = 0.022; wm.height = seg_len + 0.02
+				wm.radial_segments = 5
+				var wmi := MeshInstance3D.new()
+				wmi.mesh = wm
+				wmi.material_override = wire_mat
+				wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var up_dir := diff / seg_len
+				var ref_v := Vector3.UP if absf(up_dir.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+				var rx := up_dir.cross(ref_v).normalized()
+				var rz := rx.cross(up_dir).normalized()
+				wmi.transform = Transform3D(Basis(rx, up_dir, rz), mid)
+				add_child(wmi)
+
+	# 7. Towering Hand-Painted Style-4 Golden-Cream Summer Cumulus Clouds crowning the 360-degree horizon!
+	var cloud_specs: Array[Array] = [
+		[Vector3(-38.0, 13.5, -68.0), Vector2(46.0, 23.0)],
+		[Vector3(  6.0, 15.2, -74.0), Vector2(54.0, 27.0)],
+		[Vector3( 36.0, 14.5, -64.0), Vector2(52.0, 26.0)], # Hero northeast cumulus towering above pond & utility wires!
+		[Vector3( 62.0, 14.0, -34.0), Vector2(46.0, 23.0)],
+		[Vector3(-68.0, 14.0, -18.0), Vector2(44.0, 22.0)],
+		[Vector3( 72.0, 14.2,   8.0), Vector2(46.0, 23.0)],
+		[Vector3( 56.0, 13.5,  46.0), Vector2(44.0, 22.0)],
+		[Vector3(-54.0, 13.5,  48.0), Vector2(44.0, 22.0)],
+	]
+	for cs in cloud_specs:
+		var cpos: Vector3 = cs[0]
+		var csz: Vector2 = cs[1]
+		var qm := QuadMesh.new()
+		qm.size = csz
+		var cmi := MeshInstance3D.new()
+		cmi.mesh = qm
+		cmi.position = cpos
+		cmi.material_override = mat_lib.cloud_card_mat
+		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(cmi)
+		cmi.look_at(Vector3(0.0, cpos.y * 0.72, 0.0), Vector3.UP)
 
 # ==========================================================
-# STUDIO GHIBLI 3D TREES (Gnarled Blender Trunks + Layered Leaf Card Canopies!)
+# STUDIO GHIBLI / STYLE-4 3D TREES (Gnarled Blender Trunks + Layered Leaf Card Canopies!)
 # & THOUSANDS OF INSTANCED WIND-SWAYING GRASS, FLOWERS, REEDS & LOTUS!
 # ==========================================================
 func _make_crossed_card_mesh(w: float, h: float, bottom_pivot: bool = true) -> ArrayMesh:
@@ -534,7 +668,7 @@ func _make_puff_mesh(size: float) -> ArrayMesh:
 		var p1 := Vector3( hs * ca, -hs,  hs * sa)
 		var p2 := Vector3( hs * ca,  hs,  hs * sa)
 		var p3 := Vector3(-hs * ca,  hs, -hs * sa)
-		var n := Vector3(0.0, 0.85, 0.25).normalized()
+		var n := Vector3(0.0, 0.88, 0.20).normalized()
 		st.set_normal(n); st.set_uv(Vector2(0, 1)); st.add_vertex(p0)
 		st.set_normal(n); st.set_uv(Vector2(1, 1)); st.add_vertex(p1)
 		st.set_normal(n); st.set_uv(Vector2(1, 0)); st.add_vertex(p2)
@@ -547,8 +681,8 @@ func _build_foliage_and_trees() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 202607
 
-	# 1. MAJESTIC SUNLIT CAMPHOR TREE beside farmhouse + 16 Village & Hillside Trees!
-	var leaf_mat := mat_lib.make_foliage_card_mat("card_foliage_cluster.png", 2, 0.11, Color(1.0, 1.0, 0.96))
+	# 1. MAJESTIC SUNLIT CAMPHOR TREE beside farmhouse + 15 Dry-Shore Village & Hillside Trees!
+	var leaf_mat := mat_lib.make_foliage_card_mat("card_foliage_cluster.png", 2, 0.11, Color(1.04, 1.02, 0.94))
 	var puff_transforms: Array[Transform3D] = []
 
 	var tree_spots: Array[Array] = [
@@ -559,13 +693,13 @@ func _build_foliage_and_trees() -> void:
 		[Vector2(-24.0, -18.0), 1.18, 3.0, 26],
 		[Vector2(-8.0, -28.0), 1.22, 1.5, 28],
 		[Vector2(8.5, -24.5), 1.12, 2.4, 26],
-		[Vector2(16.0, -21.0), 1.08, 0.4, 26],
+		[Vector2(16.0, -23.5), 1.08, 0.4, 26],
 		[Vector2(-28.0, -4.0), 1.25, 1.9, 24],
 		[Vector2(-26.0, 16.0), 1.15, 0.9, 24],
 		[Vector2(2.0, 24.0), 1.00, 2.6, 24],
-		[Vector2(24.0, -18.0), 1.32, 1.1, 24],
-		[Vector2(34.0, -8.0), 1.35, 2.2, 24],
-		[Vector2(36.0, 14.0), 1.30, 0.7, 24],
+		[Vector2(26.0, -23.5), 1.28, 1.1, 24],
+		[Vector2(45.5, -8.0), 1.32, 2.2, 24],
+		[Vector2(45.5, 14.0), 1.28, 0.7, 24],
 		[Vector2(-18.0, -34.0), 1.35, 1.8, 24],
 		[Vector2(2.0, -36.0), 1.40, 2.9, 24],
 	]
@@ -576,6 +710,8 @@ func _build_foliage_and_trees() -> void:
 		var trot: float = ts[2]
 		var npuffs: int = ts[3]
 		var th := get_terrain_height(tpos2.x, tpos2.y)
+		if is_pond_basin(tpos2.x, tpos2.y) or th < -0.05:
+			continue
 		_spawn_glb("camphor_trunk.glb", Vector3(tpos2.x, th, tpos2.y), trot, tsc)
 
 		for k in range(npuffs):
@@ -795,18 +931,19 @@ func _build_foliage_and_trees() -> void:
 	add_child(lot_mmi)
 
 # ==========================================================
-# 8 NATURAL STONE-EDGED 3D GARDEN BEDS WITH LUSH VARIED CROPS
+# 8 STYLE-4 RAISED WOODEN TIMBER GARDEN BEDS WITH SCULPTED CROPS
 # ==========================================================
 func _build_garden_plots() -> void:
-	var curb_x := BoxMesh.new(); curb_x.size = Vector3(2.46, 0.11, 0.14)
-	var curb_z := BoxMesh.new(); curb_z.size = Vector3(0.14, 0.11, 1.82)
-	var soil_m := BoxMesh.new(); soil_m.size = Vector3(2.26, 0.12, 1.62)
-	var orb_m  := SphereMesh.new(); orb_m.radius = 0.09; orb_m.height = 0.18
+	var curb_x := BoxMesh.new(); curb_x.size = Vector3(2.44, 0.17, 0.10)
+	var curb_z := BoxMesh.new(); curb_z.size = Vector3(0.10, 0.17, 1.80)
+	var stake_m := BoxMesh.new(); stake_m.size = Vector3(0.13, 0.25, 0.13)
+	var soil_m := BoxMesh.new(); soil_m.size = Vector3(2.26, 0.13, 1.62)
+	var orb_m  := SphereMesh.new(); orb_m.radius = 0.042; orb_m.height = 0.084
 	var orb_mat := StandardMaterial3D.new()
-	orb_mat.albedo_color = Color(1.0, 0.94, 0.54, 0.92)
+	orb_mat.albedo_color = Color(1.0, 0.88, 0.34, 0.78)
 	orb_mat.emission_enabled = true
-	orb_mat.emission = Color(1.0, 0.88, 0.36)
-	orb_mat.emission_energy_multiplier = 2.4
+	orb_mat.emission = Color(1.0, 0.82, 0.24)
+	orb_mat.emission_energy_multiplier = 1.45
 	orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
 	for i in range(8):
@@ -814,17 +951,21 @@ func _build_garden_plots() -> void:
 		root.position = PLOT_POSITIONS[i]
 		add_child(root)
 
-		# Low rustic weathered stone garden edging (blends organically like photo-1.jpg!)
+		# Cozy warm honey-cedar raised wooden plank borders + corner stakes (iconic Style-4 garden bed!)
 		for sz in [-0.85, 0.85]:
-			var fx := MeshInstance3D.new(); fx.mesh = curb_x; fx.position = Vector3(0, 0.045, sz)
-			fx.material_override = mat_lib.mats["mat_stone"]; root.add_child(fx)
+			var fx := MeshInstance3D.new(); fx.mesh = curb_x; fx.position = Vector3(0, 0.08, sz)
+			fx.material_override = mat_lib.mats["mat_wood"]; root.add_child(fx)
 		for sx in [-1.18, 1.18]:
-			var fz := MeshInstance3D.new(); fz.mesh = curb_z; fz.position = Vector3(sx, 0.045, 0)
-			fz.material_override = mat_lib.mats["mat_stone"]; root.add_child(fz)
+			var fz := MeshInstance3D.new(); fz.mesh = curb_z; fz.position = Vector3(sx, 0.08, 0)
+			fz.material_override = mat_lib.mats["mat_wood"]; root.add_child(fz)
+		for sx in [-1.18, 1.18]:
+			for sz in [-0.85, 0.85]:
+				var st := MeshInstance3D.new(); st.mesh = stake_m; st.position = Vector3(sx, 0.12, sz)
+				st.material_override = mat_lib.mats["mat_dark_wood"]; root.add_child(st)
 
 		var soil := MeshInstance3D.new()
 		soil.mesh = soil_m
-		soil.position = Vector3(0, 0.06, 0)
+		soil.position = Vector3(0, 0.065, 0)
 		soil.material_override = mat_lib.soil_dry_mat
 		root.add_child(soil)
 
@@ -1063,7 +1204,7 @@ func _build_player_and_camera() -> void:
 	add_child(cam_pivot)
 
 	camera = Camera3D.new()
-	camera.fov = 46.0
+	camera.fov = 40.5
 	camera.near = 0.15
 	camera.far = 230.0
 	cam_pivot.add_child(camera)
@@ -1194,46 +1335,46 @@ func orbit_camera(delta_yaw: float, delta_pitch: float) -> void:
 	cam_pitch_target = clampf(cam_pitch_target - delta_pitch, -0.95, -0.10)
 
 func adjust_zoom(delta_dist: float) -> void:
-	cam_dist_target = clampf(cam_dist_target + delta_dist, 5.2, 22.0)
+	cam_dist_target = clampf(cam_dist_target + delta_dist, 5.2, 24.0)
 
 func cycle_zoom() -> void:
-	if cam_dist_target > 15.2:
-		cam_dist_target = 6.8
+	if cam_dist_target > 17.8:
+		cam_dist_target = 7.4
+		cam_pitch_target = -0.18
+		GameState.toast_requested.emit("特写视角 · 贴近角色、小白与菜畦")
+	elif cam_dist_target < 10.5:
+		cam_dist_target = 15.6
 		cam_pitch_target = -0.20
-		GameState.toast_requested.emit("特写视角 · 贴近角色、小白与花丛")
-	elif cam_dist_target < 9.5:
-		cam_dist_target = 13.6
-		cam_pitch_target = -0.25
-		GameState.toast_requested.emit("画卷庭院视角 · 蓝天白云与农舍荷塘尽收眼底")
+		GameState.toast_requested.emit("暖阳手绘庭院视角 · 蓝天白云与农舍荷塘尽收眼底")
 	else:
-		cam_dist_target = 19.0
+		cam_dist_target = 21.0
 		cam_pitch_target = -0.44
-		GameState.toast_requested.emit("航拍全景 · 饱览江南稻田、石拱桥与荷塘")
+		GameState.toast_requested.emit("航拍全景 · 饱览江南梯田、石拱桥与荷塘")
 
 func _apply_preview_camera_if_requested() -> void:
 	var mode := OS.get_environment("PREVIEW_CAM")
 	if mode == "closeup":
-		player_root.position = Vector3(0.1, 0.0, 5.4)
-		hero_model.rotation.y = 0.25
-		cam_yaw = 0.22; cam_yaw_target = 0.22
-		cam_pitch = -0.18; cam_pitch_target = -0.18
-		cam_dist = 4.4; cam_dist_target = 4.4
+		player_root.position = Vector3(0.0, 0.0, 5.4)
+		hero_model.rotation.y = 0.28
+		cam_yaw = 0.24; cam_yaw_target = 0.24
+		cam_pitch = -0.16; cam_pitch_target = -0.16
+		cam_dist = 5.2; cam_dist_target = 5.2
 	elif mode == "pond":
 		player_root.position = Vector3(5.6, 0.0, 0.6)
 		hero_model.rotation.y = 1.3
 		cam_yaw = -1.15; cam_yaw_target = -1.15
-		cam_pitch = -0.26; cam_pitch_target = -0.26
-		cam_dist = 9.5; cam_dist_target = 9.5
+		cam_pitch = -0.24; cam_pitch_target = -0.24
+		cam_dist = 10.5; cam_dist_target = 10.5
 	elif mode == "road":
 		player_root.position = Vector3(-11.5, 0.0, -5.0)
 		cam_yaw = 0.65; cam_yaw_target = 0.65
-		cam_pitch = -0.28; cam_pitch_target = -0.28
-		cam_dist = 13.5; cam_dist_target = 13.5
+		cam_pitch = -0.26; cam_pitch_target = -0.26
+		cam_dist = 14.5; cam_dist_target = 14.5
 	elif mode == "overview":
 		player_root.position = Vector3(-0.8, 0.0, 2.2)
 		cam_yaw = -0.28; cam_yaw_target = -0.28
 		cam_pitch = -0.34; cam_pitch_target = -0.34
-		cam_dist = 15.8; cam_dist_target = 15.8
+		cam_dist = 17.5; cam_dist_target = 17.5
 	_sync_camera_transform(1.0)
 
 func _sync_camera_transform(alpha: float) -> void:
@@ -2090,55 +2231,55 @@ func _update_day_night_and_season(force: bool) -> void:
 	var is_rain := GameState.weather == "rain"
 	mat_lib.update_season_and_weather(GameState.season_idx, is_rain)
 
-	# Film-calibrated 24-hour watercolor palette matched directly to photo-1.jpg (airy sunlit midtones, zero blown-out whites!)
+	# Style-4 warm golden-afternoon gouache 24-hour lighting palette (airy warm highlights, lush olive shadows!)
 	var night_f := 0.0
 	var sunset_f := 0.0
-	var sun_col := Color(1.0, 0.94, 0.80)
-	var sun_energy := 1.04
-	var amb_col := Color(0.56, 0.70, 0.80)
-	var amb_energy := 0.58
-	var zenith := Color(0.24, 0.62, 0.96)
-	var horizon := Color(0.64, 0.88, 0.98)
-	var cloud_lit := Color(1.0, 0.99, 0.96)
-	var cloud_sh := Color(0.72, 0.84, 0.94)
-	var water_sky := Color(0.46, 0.74, 0.84)
-	var sun_elev := -42.0
-	var sun_azim := -34.0
+	var sun_col := Color(1.0, 0.91, 0.72)
+	var sun_energy := 1.06
+	var amb_col := Color(0.62, 0.70, 0.70)
+	var amb_energy := 0.56
+	var zenith := Color(0.36, 0.62, 0.78)
+	var horizon := Color(0.84, 0.88, 0.78)
+	var cloud_lit := Color(0.99, 0.96, 0.86)
+	var cloud_sh := Color(0.76, 0.82, 0.82)
+	var water_sky := Color(0.46, 0.72, 0.78)
+	var sun_elev := -36.0
+	var sun_azim := -32.0
 
 	if h >= 19.2 or h < 5.2:
 		night_f = 1.0
 		sun_col = Color(0.54, 0.68, 0.92)
-		sun_energy = 0.36
-		amb_col = Color(0.24, 0.36, 0.54)
+		sun_energy = 0.38
+		amb_col = Color(0.24, 0.35, 0.52)
 		amb_energy = 0.46
 		zenith = Color(0.05, 0.10, 0.24)
-		horizon = Color(0.13, 0.22, 0.38)
+		horizon = Color(0.14, 0.22, 0.38)
 		cloud_lit = Color(0.24, 0.34, 0.52)
 		cloud_sh = Color(0.11, 0.17, 0.28)
 		water_sky = Color(0.14, 0.28, 0.46)
-		sun_elev = -42.0
+		sun_elev = -40.0
 		sun_azim = 32.0
 	elif h >= 16.5 and h < 19.2:
 		sunset_f = clampf((h - 16.5) / 1.4, 0.0, 1.0)
 		night_f = clampf((h - 17.9) / 1.3, 0.0, 1.0)
-		sun_col = Color(1.0, 0.94, 0.80).lerp(Color(0.98, 0.60, 0.34), sunset_f).lerp(Color(0.54, 0.68, 0.92), night_f)
-		sun_energy = lerpf(lerpf(1.04, 0.86, sunset_f), 0.36, night_f)
-		amb_col = Color(0.56, 0.70, 0.80).lerp(Color(0.70, 0.52, 0.46), sunset_f).lerp(Color(0.24, 0.36, 0.54), night_f)
-		amb_energy = lerpf(0.58, 0.46, night_f)
-		zenith = Color(0.24, 0.62, 0.96).lerp(Color(0.24, 0.38, 0.64), sunset_f).lerp(Color(0.05, 0.10, 0.24), night_f)
-		horizon = Color(0.64, 0.88, 0.98).lerp(Color(0.96, 0.62, 0.40), sunset_f).lerp(Color(0.13, 0.22, 0.38), night_f)
-		cloud_lit = Color(1.0, 0.99, 0.96).lerp(Color(0.98, 0.78, 0.54), sunset_f).lerp(Color(0.24, 0.34, 0.52), night_f)
-		cloud_sh = Color(0.72, 0.84, 0.94).lerp(Color(0.54, 0.40, 0.50), sunset_f).lerp(Color(0.11, 0.17, 0.28), night_f)
-		water_sky = Color(0.46, 0.74, 0.84).lerp(Color(0.74, 0.48, 0.38), sunset_f).lerp(Color(0.14, 0.28, 0.46), night_f)
-		sun_elev = lerpf(-42.0, -16.0, sunset_f)
-		sun_azim = lerpf(-34.0, -76.0, sunset_f)
+		sun_col = Color(1.0, 0.91, 0.72).lerp(Color(0.98, 0.60, 0.32), sunset_f).lerp(Color(0.54, 0.68, 0.92), night_f)
+		sun_energy = lerpf(lerpf(1.06, 0.90, sunset_f), 0.38, night_f)
+		amb_col = Color(0.62, 0.70, 0.70).lerp(Color(0.74, 0.54, 0.44), sunset_f).lerp(Color(0.24, 0.35, 0.52), night_f)
+		amb_energy = lerpf(0.56, 0.46, night_f)
+		zenith = Color(0.36, 0.62, 0.78).lerp(Color(0.26, 0.38, 0.62), sunset_f).lerp(Color(0.05, 0.10, 0.24), night_f)
+		horizon = Color(0.84, 0.88, 0.78).lerp(Color(0.96, 0.64, 0.40), sunset_f).lerp(Color(0.14, 0.22, 0.38), night_f)
+		cloud_lit = Color(0.99, 0.96, 0.86).lerp(Color(0.98, 0.76, 0.50), sunset_f).lerp(Color(0.24, 0.34, 0.52), night_f)
+		cloud_sh = Color(0.76, 0.82, 0.82).lerp(Color(0.56, 0.42, 0.48), sunset_f).lerp(Color(0.11, 0.17, 0.28), night_f)
+		water_sky = Color(0.46, 0.72, 0.78).lerp(Color(0.78, 0.50, 0.38), sunset_f).lerp(Color(0.14, 0.28, 0.46), night_f)
+		sun_elev = lerpf(-36.0, -15.0, sunset_f)
+		sun_azim = lerpf(-32.0, -76.0, sunset_f)
 	elif h >= 5.2 and h < 8.5:
 		var m := 1.0 - clampf((h - 5.2) / 3.3, 0.0, 1.0)
-		sun_col = Color(1.0, 0.94, 0.80).lerp(Color(0.98, 0.78, 0.60), m)
-		sun_energy = lerpf(1.04, 0.78, m)
-		horizon = Color(0.64, 0.88, 0.98).lerp(Color(0.92, 0.78, 0.70), m)
-		sun_elev = lerpf(-42.0, -24.0, m)
-		sun_azim = lerpf(-34.0, 52.0, m)
+		sun_col = Color(1.0, 0.91, 0.72).lerp(Color(0.98, 0.78, 0.58), m)
+		sun_energy = lerpf(1.06, 0.80, m)
+		horizon = Color(0.84, 0.88, 0.78).lerp(Color(0.94, 0.80, 0.68), m)
+		sun_elev = lerpf(-36.0, -22.0, m)
+		sun_azim = lerpf(-32.0, 52.0, m)
 
 	if is_rain:
 		sun_energy *= 0.68
@@ -2150,7 +2291,7 @@ func _update_day_night_and_season(force: bool) -> void:
 	sun_light.light_energy = sun_energy
 	env_res.ambient_light_color = amb_col
 	env_res.ambient_light_energy = amb_energy
-	env_res.fog_light_color = horizon.lerp(Color(0.78, 0.86, 0.82), 0.20 * (1.0 - night_f))
+	env_res.fog_light_color = horizon.lerp(Color(0.82, 0.87, 0.78), 0.24 * (1.0 - night_f))
 
 	var sdir := -sun_light.global_transform.basis.z
 	mat_lib.sky_mat.set_shader_parameter("zenith_color", Vector3(zenith.r, zenith.g, zenith.b))
@@ -2159,14 +2300,17 @@ func _update_day_night_and_season(force: bool) -> void:
 	mat_lib.sky_mat.set_shader_parameter("cloud_shade_color", Vector3(cloud_sh.r, cloud_sh.g, cloud_sh.b))
 	mat_lib.sky_mat.set_shader_parameter("sun_dir", sdir)
 	mat_lib.sky_mat.set_shader_parameter("night_amount", night_f)
-	mat_lib.sky_mat.set_shader_parameter("cloud_cover", 0.32 if is_rain else 0.42)
+	mat_lib.sky_mat.set_shader_parameter("cloud_cover", 0.34 if is_rain else 0.44)
 
 	mat_lib.water_mat.set_shader_parameter("sky_reflect_color", water_sky)
 	mat_lib.water_mat.set_shader_parameter("sun_sparkle", 0.16 if (night_f > 0.5 or is_rain) else 0.40)
+	mat_lib.water_mat.set_shader_parameter("night_amount", night_f)
 
 	var glow_f := maxf(night_f, sunset_f * 0.75)
 	env_res.glow_enabled = glow_f > 0.25
 	mat_lib.update_night_glow(glow_f, ride_mode == RideMode.SCOOTER)
+	if mat_lib.cloud_card_mat:
+		mat_lib.cloud_card_mat.albedo_color = Color(cloud_lit.r, cloud_lit.g, cloud_lit.b, lerpf(0.94, 0.48, night_f))
 	porch_light.light_energy = glow_f * 2.8
 	bench_light.light_energy = glow_f * 1.8
 	scooter_spot.light_energy = 4.0 if (ride_mode == RideMode.SCOOTER and glow_f > 0.25) else 0.0
