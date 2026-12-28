@@ -12,6 +12,7 @@ var _action_btn: Button
 var _jump_btn: Button
 var _seed_btn: Button
 var _audio_btn: Button
+var _hub_btn: Button
 var _more_panel: PanelContainer
 var _toast_lbl: Label
 var _toast_timer: float = 0.0
@@ -29,6 +30,13 @@ var _dlg_idx: int = 0
 # Woven Basket & Seed Switcher Drawer
 var _bag_panel: PanelContainer
 var _bag_list: VBoxContainer
+
+# v6.2 Unified 4-Tab Courtyard Hub (Daily Orders / 3D Decor Shop / Outfits / Illustrated Journal!)
+var _hub_panel: PanelContainer
+var _hub_tab_btns: Array[Button] = []
+var _hub_content: VBoxContainer
+var _hub_coins_lbl: Label
+var _hub_tab: int = 0
 
 # Unified Multi-Touch & Mouse Router (100% eliminates iOS touch/mouse double-fire bugs!)
 var _seen_real_touch: bool = false
@@ -54,6 +62,7 @@ func setup(w: CourtyardWorld3D) -> void:
 	_build_bottom_controls()
 	_build_dialogue_box()
 	_build_bag_drawer()
+	_build_hub_drawer()
 
 	_minigames = ActionMinigames.new()
 	_minigames.minigame_closed.connect(func(refresh_tbl: bool):
@@ -63,7 +72,10 @@ func setup(w: CourtyardWorld3D) -> void:
 	add_child(_minigames)
 
 	world.prompt_updated.connect(_on_prompt_updated)
+	world.hub_requested.connect(_open_hub)
 	GameState.state_changed.connect(_refresh_top_bar)
+	GameState.orders_changed.connect(_refresh_hub_if_open)
+	GameState.journal_updated.connect(_refresh_hub_if_open)
 	GameState.toast_requested.connect(_show_toast)
 	GameState.dialogue_requested.connect(_open_dialogue)
 	GameState.minigame_requested.connect(_open_minigame)
@@ -71,7 +83,11 @@ func setup(w: CourtyardWorld3D) -> void:
 	_apply_safe_area()
 	_refresh_top_bar()
 	_refresh_seed_chip()
-	_show_toast("轻点画面任意处即可走过去或直接互动 · 左半屏拖动摇杆 · 右半屏划屏转视角")
+	var phub := OS.get_environment("PREVIEW_HUB")
+	if phub != "":
+		_open_hub(int(phub))
+	else:
+		_show_toast("轻点画面任意处即可走过去或直接互动 · 点告示栏或「手账」接点单、装扮小院")
 
 func _make_pill(bg: Color, border: Color, radius: int = 18, pad: int = 8) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -135,14 +151,25 @@ func _build_top_bar() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top_bar.add_child(spacer)
 
-	# Streamlined 4 airy top-right buttons (clean in BOTH Portrait & Landscape on iPhone!)
+	# Streamlined airy top-right buttons (clean in BOTH Portrait & Landscape on iPhone!)
 	_audio_btn = Button.new()
 	_audio_btn.text = SoundSynth.get_mode_label()
-	_audio_btn.custom_minimum_size = Vector2(68.0, 40.0)
+	_audio_btn.custom_minimum_size = Vector2(64.0, 40.0)
 	_audio_btn.add_theme_font_size_override("font_size", 13)
 	_style_btn(_audio_btn, Color(0.99, 0.97, 0.90, 0.88), Color(0.18, 0.48, 0.30), 18)
 	_audio_btn.pressed.connect(_on_audio_clicked)
 	_top_bar.add_child(_audio_btn)
+
+	_hub_btn = Button.new()
+	_hub_btn.text = "★ 手账"
+	_hub_btn.custom_minimum_size = Vector2(72.0, 40.0)
+	_hub_btn.add_theme_font_size_override("font_size", 13)
+	_style_btn(_hub_btn, Color(0.99, 0.97, 0.90, 0.90), Color(0.42, 0.24, 0.08), 18)
+	_hub_btn.pressed.connect(func():
+		SoundSynth.play_ui_tap()
+		_toggle_hub()
+	)
+	_top_bar.add_child(_hub_btn)
 
 	var quick_specs := [
 		["❖ 菜篮", Callable(self, "_toggle_bag")],
@@ -152,7 +179,7 @@ func _build_top_bar() -> void:
 	for sp in quick_specs:
 		var b := Button.new()
 		b.text = String(sp[0])
-		b.custom_minimum_size = Vector2(68.0, 40.0)
+		b.custom_minimum_size = Vector2(64.0, 40.0)
 		b.add_theme_font_size_override("font_size", 13)
 		_style_btn(b, Color(0.99, 0.97, 0.90, 0.88), Color(0.24, 0.16, 0.10), 18)
 		var cb: Callable = sp[1]
@@ -339,6 +366,20 @@ func _apply_safe_area() -> void:
 		_prompt_pill.offset_top = -pad_b - 180.0
 	if _joy:
 		_joy.set_idle_anchor(Vector2(pad_l + 96.0, vp.y - pad_b - 94.0))
+	if _hub_panel:
+		var hw := minf(295.0, (vp.x - pad_l - pad_r) * 0.48)
+		var hh := minf(240.0, (vp.y - pad_t - pad_b) * 0.43)
+		_hub_panel.offset_left = -hw
+		_hub_panel.offset_right = hw
+		_hub_panel.offset_top = -hh
+		_hub_panel.offset_bottom = hh
+	if _bag_panel:
+		var bw := minf(260.0, (vp.x - pad_l - pad_r) * 0.48)
+		var bh := minf(225.0, (vp.y - pad_t - pad_b) * 0.42)
+		_bag_panel.offset_left = -bw
+		_bag_panel.offset_right = bw
+		_bag_panel.offset_top = -bh
+		_bag_panel.offset_bottom = bh
 
 func _build_dialogue_box() -> void:
 	_dialogue_panel = PanelContainer.new()
@@ -454,6 +495,8 @@ func _build_bag_drawer() -> void:
 
 func _toggle_bag() -> void:
 	_more_panel.visible = false
+	if _hub_panel:
+		_hub_panel.visible = false
 	_bag_panel.visible = not _bag_panel.visible
 	if _bag_panel.visible:
 		_rebuild_bag()
@@ -516,8 +559,407 @@ func _rebuild_bag() -> void:
 		)
 		row.add_child(sell_b)
 
+# ==========================================================
+# v6.2 UNIFIED 4-TAB COURTYARD HUB (每日点单 · 小院小铺 · 夏日换装 · 盛夏图鉴)
+# ==========================================================
+func _build_hub_drawer() -> void:
+	_hub_panel = PanelContainer.new()
+	_hub_panel.visible = false
+	_hub_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_hub_panel.offset_left = -285.0
+	_hub_panel.offset_right = 285.0
+	_hub_panel.offset_top = -232.0
+	_hub_panel.offset_bottom = 232.0
+	_hub_panel.add_theme_stylebox_override("panel", _make_pill(Color(0.99, 0.97, 0.91, 0.98), Color(0.50, 0.35, 0.20, 0.92), 22, 14))
+	add_child(_hub_panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 9)
+	_hub_panel.add_child(vb)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	vb.add_child(head)
+
+	var ttl := Label.new()
+	ttl.text = "★ 盛夏手账与乡市小铺"
+	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ttl.add_theme_font_size_override("font_size", 18)
+	ttl.add_theme_color_override("font_color", Color(0.24, 0.16, 0.10))
+	head.add_child(ttl)
+
+	_hub_coins_lbl = Label.new()
+	_hub_coins_lbl.add_theme_font_size_override("font_size", 15)
+	_hub_coins_lbl.add_theme_color_override("font_color", Color(0.68, 0.38, 0.08))
+	head.add_child(_hub_coins_lbl)
+
+	var close_b := Button.new()
+	close_b.text = "关闭"
+	_style_btn(close_b, Color(0.92, 0.87, 0.76), Color(0.26, 0.17, 0.10), 12)
+	close_b.pressed.connect(func():
+		SoundSynth.play_ui_tap()
+		_hub_panel.visible = false
+	)
+	head.add_child(close_b)
+
+	# 4 Sleek Navigation Tabs
+	var tab_bar := HBoxContainer.new()
+	tab_bar.add_theme_constant_override("separation", 6)
+	vb.add_child(tab_bar)
+	var tab_titles: Array[String] = ["★ 今日点单", "✿ 小院小铺", "♦ 夏日换装", "❖ 盛夏图鉴"]
+	_hub_tab_btns.clear()
+	for ti in range(tab_titles.size()):
+		var tb := Button.new()
+		tb.text = tab_titles[ti]
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(0.0, 36.0)
+		tb.add_theme_font_size_override("font_size", 14)
+		var idx := ti
+		tb.pressed.connect(func():
+			SoundSynth.play_ui_tap()
+			_hub_tab = idx
+			_rebuild_hub()
+		)
+		tab_bar.add_child(tb)
+		_hub_tab_btns.append(tb)
+
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(sc)
+
+	_hub_content = VBoxContainer.new()
+	_hub_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hub_content.add_theme_constant_override("separation", 8)
+	sc.add_child(_hub_content)
+
+func _open_hub(tab_idx: int = 0) -> void:
+	_more_panel.visible = false
+	_bag_panel.visible = false
+	_hub_tab = clampi(tab_idx, 0, 3)
+	_hub_panel.visible = true
+	_rebuild_hub()
+
+func _toggle_hub() -> void:
+	if _hub_panel.visible:
+		_hub_panel.visible = false
+	else:
+		var def_tab := 0
+		if not GameState.has_ready_order() and GameState.get_claimable_milestone() > 0:
+			def_tab = 3
+		_open_hub(def_tab)
+
+func _refresh_hub_if_open() -> void:
+	if _hub_panel and _hub_panel.visible:
+		_rebuild_hub()
+
+func _make_hub_card(bg: Color = Color(0.97, 0.94, 0.86, 0.96)) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _make_pill(bg, Color(0.54, 0.40, 0.24, 0.42), 14, 10))
+	return card
+
+func _rebuild_hub() -> void:
+	if not _hub_content:
+		return
+	for c in _hub_content.get_children():
+		c.queue_free()
+	if _hub_coins_lbl:
+		_hub_coins_lbl.text = "● %d 铜钱" % GameState.coins
+
+	for i in range(_hub_tab_btns.size()):
+		var active := (i == _hub_tab)
+		_style_btn(
+			_hub_tab_btns[i],
+			Color(0.22, 0.56, 0.35) if active else Color(0.95, 0.91, 0.82),
+			Color(1.0, 0.99, 0.92) if active else Color(0.28, 0.19, 0.12),
+			12
+		)
+
+	if _hub_tab == 0:
+		_build_orders_tab()
+	elif _hub_tab == 1:
+		_build_shop_tab()
+	elif _hub_tab == 2:
+		_build_outfits_tab()
+	else:
+		_build_journal_tab()
+
+func _build_orders_tab() -> void:
+	var done_cnt := GameState.get_completed_daily_orders_count()
+	var hdr := Label.new()
+	hdr.text = "第 %d 天乡邻点单（已完成 %d/3 · 满 3 单额外嘉奖 +100 铜钱！累计 %d 单）" % [
+		GameState.day_count, done_cnt, GameState.orders_completed_total
+	]
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr.add_theme_font_size_override("font_size", 13)
+	hdr.add_theme_color_override("font_color", Color(0.20, 0.48, 0.28))
+	_hub_content.add_child(hdr)
+
+	for i in range(GameState.daily_orders.size()):
+		var ord: Dictionary = GameState.daily_orders[i]
+		var iid := String(ord["item"])
+		var need := int(ord["count"])
+		var have := GameState.get_item_count(iid)
+		var is_done := bool(ord.get("done", false))
+		var can_fill := (not is_done) and have >= need
+
+		var card := _make_hub_card(Color(0.91, 0.96, 0.89, 0.96) if can_fill else Color(0.97, 0.94, 0.86, 0.96))
+		_hub_content.add_child(card)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		card.add_child(hb)
+
+		var lv := VBoxContainer.new()
+		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lv.add_theme_constant_override("separation", 3)
+		hb.add_child(lv)
+
+		var t_lbl := Label.new()
+		t_lbl.text = "%s  ·  需要「%s」×%d（已有 %d）" % [String(ord["npc"]), GameState.get_item_name(iid), need, have]
+		t_lbl.add_theme_font_size_override("font_size", 15)
+		t_lbl.add_theme_color_override("font_color", Color(0.22, 0.14, 0.08))
+		lv.add_child(t_lbl)
+
+		var q_lbl := Label.new()
+		q_lbl.text = "“%s”" % String(ord["quote"])
+		q_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		q_lbl.add_theme_font_size_override("font_size", 13)
+		q_lbl.add_theme_color_override("font_color", Color(0.42, 0.30, 0.20))
+		lv.add_child(q_lbl)
+
+		var r_lbl := Label.new()
+		r_lbl.text = "报酬：+%d 铜钱  |  小白亲密度 +%d" % [int(ord["coins"]), int(ord["aff"])]
+		r_lbl.add_theme_font_size_override("font_size", 12)
+		r_lbl.add_theme_color_override("font_color", Color(0.68, 0.38, 0.08))
+		lv.add_child(r_lbl)
+
+		var act_b := Button.new()
+		act_b.custom_minimum_size = Vector2(92.0, 42.0)
+		act_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		act_b.add_theme_font_size_override("font_size", 14)
+		if is_done:
+			act_b.text = "已交付 ✓"
+			act_b.disabled = true
+			_style_btn(act_b, Color(0.84, 0.82, 0.76), Color(0.44, 0.40, 0.34), 12)
+		elif can_fill:
+			act_b.text = "立即交付"
+			_style_btn(act_b, Color(0.22, 0.58, 0.36), Color(1.0, 0.99, 0.92), 12)
+			var oidx := i
+			act_b.pressed.connect(func():
+				if GameState.fulfill_order(oidx):
+					SoundSynth.play_quest_done()
+					if world and world.player_root:
+						world._spawn_vfx_burst("sparkle", world.player_root.position + Vector3(0, 1.1, 0), 14)
+					_rebuild_hub()
+			)
+		else:
+			act_b.text = "还差 %d 份" % (need - have)
+			_style_btn(act_b, Color(0.92, 0.88, 0.78), Color(0.50, 0.38, 0.26), 12)
+			act_b.pressed.connect(func():
+				SoundSynth.play_ui_tap()
+				GameState.toast_requested.emit("去菜畦、荷塘或土灶备齐「%s」就能来交付啦！" % GameState.get_item_name(iid))
+			)
+		hb.add_child(act_b)
+
+func _build_shop_tab() -> void:
+	var hdr := Label.new()
+	hdr.text = "用铜钱添置真实 3D 庭院风物与农具升级（添置后立即出现在小院中！已拥有 %d/%d）" % [
+		GameState.owned_decor.size(), GameState.DECOR_CATALOG.size()
+	]
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr.add_theme_font_size_override("font_size", 13)
+	hdr.add_theme_color_override("font_color", Color(0.20, 0.48, 0.28))
+	_hub_content.add_child(hdr)
+
+	for d in GameState.DECOR_CATALOG:
+		var did := String(d["id"])
+		var cost := int(d["cost"])
+		var owned := GameState.has_decor(did)
+		var card := _make_hub_card(Color(0.92, 0.96, 0.90, 0.96) if owned else Color(0.97, 0.94, 0.86, 0.96))
+		_hub_content.add_child(card)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		card.add_child(hb)
+
+		var lv := VBoxContainer.new()
+		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lv.add_theme_constant_override("separation", 2)
+		hb.add_child(lv)
+
+		var nm := Label.new()
+		nm.text = "✿ %s" % String(d["name"])
+		nm.add_theme_font_size_override("font_size", 15)
+		nm.add_theme_color_override("font_color", Color(0.22, 0.14, 0.08))
+		lv.add_child(nm)
+
+		var ds := Label.new()
+		ds.text = String(d["desc"])
+		ds.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ds.add_theme_font_size_override("font_size", 12)
+		ds.add_theme_color_override("font_color", Color(0.42, 0.30, 0.20))
+		lv.add_child(ds)
+
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(96.0, 40.0)
+		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btn.add_theme_font_size_override("font_size", 13)
+		if owned:
+			btn.text = "已布置 ✓"
+			btn.disabled = true
+			_style_btn(btn, Color(0.84, 0.88, 0.80), Color(0.24, 0.46, 0.28), 12)
+		else:
+			btn.text = "%d 铜钱" % cost
+			var afford := GameState.coins >= cost
+			_style_btn(btn, Color(0.88, 0.64, 0.24) if afford else Color(0.90, 0.86, 0.78), Color(1.0, 0.99, 0.92) if afford else Color(0.50, 0.40, 0.30), 12)
+			btn.pressed.connect(func():
+				if GameState.buy_decor(did):
+					_rebuild_hub()
+			)
+		hb.add_child(btn)
+
+func _build_outfits_tab() -> void:
+	var hdr := Label.new()
+	hdr.text = "为小院主角换上不同配色夏日穿搭（即时切换 3D 人物装扮！已解锁 %d/%d）" % [
+		GameState.owned_outfits.size(), GameState.OUTFIT_CATALOG.size()
+	]
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr.add_theme_font_size_override("font_size", 13)
+	hdr.add_theme_color_override("font_color", Color(0.20, 0.48, 0.28))
+	_hub_content.add_child(hdr)
+
+	for o in GameState.OUTFIT_CATALOG:
+		var oid := String(o["id"])
+		var cost := int(o["cost"])
+		var owned := GameState.owned_outfits.has(oid)
+		var worn := GameState.active_outfit == oid
+
+		var card := _make_hub_card(Color(0.91, 0.96, 0.90, 0.96) if worn else Color(0.97, 0.94, 0.86, 0.96))
+		_hub_content.add_child(card)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		card.add_child(hb)
+
+		# Live color swatch chips showing pants + hat ribbon palette!
+		var sw_box := VBoxContainer.new()
+		sw_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sw_box.add_theme_constant_override("separation", 3)
+		hb.add_child(sw_box)
+		for ck in ["pants", "ribbon"]:
+			var cr := ColorRect.new()
+			cr.custom_minimum_size = Vector2(28.0, 14.0)
+			cr.color = o[ck]
+			sw_box.add_child(cr)
+
+		var lv := VBoxContainer.new()
+		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lv.add_theme_constant_override("separation", 2)
+		hb.add_child(lv)
+
+		var nm := Label.new()
+		nm.text = String(o["name"])
+		nm.add_theme_font_size_override("font_size", 15)
+		nm.add_theme_color_override("font_color", Color(0.22, 0.14, 0.08))
+		lv.add_child(nm)
+
+		var ds := Label.new()
+		ds.text = String(o["desc"])
+		ds.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ds.add_theme_font_size_override("font_size", 12)
+		ds.add_theme_color_override("font_color", Color(0.42, 0.30, 0.20))
+		lv.add_child(ds)
+
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(96.0, 40.0)
+		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btn.add_theme_font_size_override("font_size", 13)
+		if worn:
+			btn.text = "穿着中 ✓"
+			btn.disabled = true
+			_style_btn(btn, Color(0.84, 0.88, 0.80), Color(0.24, 0.46, 0.28), 12)
+		elif owned:
+			btn.text = "换上"
+			_style_btn(btn, Color(0.22, 0.58, 0.36), Color(1.0, 0.99, 0.92), 12)
+			btn.pressed.connect(func():
+				SoundSynth.play_harvest()
+				GameState.buy_or_equip_outfit(oid)
+				_rebuild_hub()
+			)
+		else:
+			btn.text = "%d 铜钱" % cost
+			var afford := GameState.coins >= cost
+			_style_btn(btn, Color(0.88, 0.64, 0.24) if afford else Color(0.90, 0.86, 0.78), Color(1.0, 0.99, 0.92) if afford else Color(0.50, 0.40, 0.30), 12)
+			btn.pressed.connect(func():
+				if GameState.buy_or_equip_outfit(oid):
+					SoundSynth.play_quest_done()
+					_rebuild_hub()
+			)
+		hb.add_child(btn)
+
+func _build_journal_tab() -> void:
+	var disc_cnt := GameState.get_discovered_count()
+	var total_cnt := GameState.JOURNAL_CATALOG.size()
+	var top_hb := HBoxContainer.new()
+	top_hb.add_theme_constant_override("separation", 8)
+	_hub_content.add_child(top_hb)
+
+	var hdr := Label.new()
+	hdr.text = "盛夏手账收录进度：%d / %d（每收集 5 条领 +100 铜钱嘉奖！）" % [disc_cnt, total_cnt]
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr.add_theme_font_size_override("font_size", 13)
+	hdr.add_theme_color_override("font_color", Color(0.20, 0.48, 0.28))
+	top_hb.add_child(hdr)
+
+	var claim_m := GameState.get_claimable_milestone()
+	if claim_m > 0:
+		var cb := Button.new()
+		cb.text = "领满 %d 条 +100钱" % claim_m
+		cb.custom_minimum_size = Vector2(138.0, 34.0)
+		cb.add_theme_font_size_override("font_size", 13)
+		_style_btn(cb, Color(0.88, 0.62, 0.18), Color(1.0, 0.99, 0.92), 12)
+		cb.pressed.connect(func():
+			if GameState.claim_journal_milestone(claim_m):
+				SoundSynth.play_quest_done()
+				_rebuild_hub()
+		)
+		top_hb.add_child(cb)
+
+	var last_cat := ""
+	for je in GameState.JOURNAL_CATALOG:
+		var cat := String(je["cat"])
+		if cat != last_cat:
+			last_cat = cat
+			var ch := Label.new()
+			ch.text = "◆ %s" % cat
+			ch.add_theme_font_size_override("font_size", 14)
+			ch.add_theme_color_override("font_color", Color(0.56, 0.30, 0.10))
+			_hub_content.add_child(ch)
+
+		var jid := String(je["id"])
+		var unlocked := GameState.discovered.has(jid)
+		var card := _make_hub_card(Color(0.98, 0.96, 0.89, 0.96) if unlocked else Color(0.92, 0.90, 0.84, 0.85))
+		_hub_content.add_child(card)
+		var lv := VBoxContainer.new()
+		lv.add_theme_constant_override("separation", 2)
+		card.add_child(lv)
+
+		var nm := Label.new()
+		nm.text = ("★ " + String(je["name"])) if unlocked else "○ ？？？ （尚未收录）"
+		nm.add_theme_font_size_override("font_size", 14)
+		nm.add_theme_color_override("font_color", Color(0.20, 0.14, 0.08) if unlocked else Color(0.54, 0.48, 0.40))
+		lv.add_child(nm)
+
+		var nt := Label.new()
+		nt.text = String(je["note"]) if unlocked else "去菜畦种植、荷塘垂钓、土灶烹制或探索四季与小铺解锁这条手账吧。"
+		nt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nt.add_theme_font_size_override("font_size", 12)
+		nt.add_theme_color_override("font_color", Color(0.42, 0.32, 0.22) if unlocked else Color(0.58, 0.52, 0.44))
+		lv.add_child(nt)
+
 func _open_minigame(kind: String, ctx: Dictionary) -> void:
 	_more_panel.visible = false
+	_hub_panel.visible = false
+	_bag_panel.visible = false
 	if kind == "fishing":
 		_minigames.open_fishing(bool(ctx.get("from_boat", false)))
 	elif kind == "cooking":
@@ -553,6 +995,15 @@ func _refresh_top_bar() -> void:
 		]
 	if _stamina_bar:
 		_stamina_bar.value = GameState.stamina
+	if _hub_btn:
+		var alert := GameState.has_ready_order() or GameState.get_claimable_milestone() > 0
+		_hub_btn.text = "★ 可领!" if alert else "★ 手账"
+		_style_btn(
+			_hub_btn,
+			Color(0.95, 0.80, 0.36, 0.96) if alert else Color(0.99, 0.97, 0.90, 0.90),
+			Color(0.32, 0.16, 0.04) if alert else Color(0.42, 0.24, 0.08),
+			18
+		)
 
 func _show_toast(msg: String) -> void:
 	if _toast_lbl:
@@ -570,7 +1021,7 @@ func _reset_all_touches() -> void:
 		world.joy_input = Vector2.ZERO
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _minigames.visible or _dialogue_panel.visible or _bag_panel.visible:
+	if _minigames.visible or _dialogue_panel.visible or _bag_panel.visible or _hub_panel.visible:
 		if _joy_touch_id != -1:
 			_reset_all_touches()
 		return
@@ -698,7 +1149,7 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_lbl:
 			_toast_lbl.visible = false
-	if Input.is_action_just_pressed("interact") and not _minigames.visible and not _dialogue_panel.visible:
+	if Input.is_action_just_pressed("interact") and not _minigames.visible and not _dialogue_panel.visible and not _hub_panel.visible:
 		world.perform_primary_action()
-	if Input.is_action_just_pressed("jump") and not _minigames.visible and not _dialogue_panel.visible:
+	if Input.is_action_just_pressed("jump") and not _minigames.visible and not _dialogue_panel.visible and not _hub_panel.visible:
 		world.trigger_jump_or_horn()

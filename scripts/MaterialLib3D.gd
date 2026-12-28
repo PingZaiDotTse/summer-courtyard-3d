@@ -226,6 +226,35 @@ func apply_materials_to_glb(root: Node) -> void:
 	for c in root.get_children():
 		apply_materials_to_glb(c)
 
+func apply_hero_outfit(root: Node, spec: Dictionary) -> void:
+	var shirt_m := _surf("", "", spec.get("shirt", Color(0.94, 0.92, 0.86)), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	var pants_m := _surf("", "", spec.get("pants", Color(0.44, 0.62, 0.74)), 1.0, 0.82, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	var rib_m   := _surf("", "", spec.get("ribbon", Color(0.84, 0.44, 0.38)), 1.0, 0.68, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	var shoe_m  := _surf("", "", spec.get("shoe", Color(0.58, 0.42, 0.28)), 1.0, 0.72, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	_apply_outfit_recursive(root, shirt_m, pants_m, rib_m, shoe_m)
+
+func _apply_outfit_recursive(node: Node, shirt_m: ShaderMaterial, pants_m: ShaderMaterial, rib_m: ShaderMaterial, shoe_m: ShaderMaterial) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh:
+			for i in range(mi.mesh.get_surface_count()):
+				var orig := mi.mesh.surface_get_material(i)
+				if orig and orig.resource_name != "":
+					var mname := orig.resource_name
+					var dot := mname.find(".")
+					if dot != -1:
+						mname = mname.substr(0, dot)
+					if mname == "mat_shirt":
+						mi.set_surface_override_material(i, shirt_m)
+					elif mname == "mat_pants":
+						mi.set_surface_override_material(i, pants_m)
+					elif mname == "mat_ribbon":
+						mi.set_surface_override_material(i, rib_m)
+					elif mname == "mat_shoe":
+						mi.set_surface_override_material(i, shoe_m)
+	for c in node.get_children():
+		_apply_outfit_recursive(c, shirt_m, pants_m, rib_m, shoe_m)
+
 func update_season_and_weather(season_idx: int, is_rain: bool) -> void:
 	terrain_mat.set_shader_parameter("season_idx", season_idx)
 	terrain_mat.set_shader_parameter("wetness", 0.72 if (is_rain and season_idx != 3) else 0.0)

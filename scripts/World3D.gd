@@ -2,6 +2,7 @@ class_name CourtyardWorld3D
 extends Node3D
 
 signal prompt_updated(label_text: String, can_act: bool, mode_str: String, short_btn: String)
+signal hub_requested(tab_idx: int)
 
 enum RideMode { ON_FOOT, SCOOTER, BOAT }
 
@@ -11,6 +12,8 @@ const WATER_Y := -0.22
 # Landmark 3D world coordinates (meters, Y-up, matching photo-1.jpg composition!)
 const FARMHOUSE_POS := Vector2(0.0, -9.2)
 const FARMHOUSE_DOOR_POS := Vector3(0.8, 0.0, -4.4)
+const NOTICEBOARD_POS := Vector3(3.45, 0.0, -1.65)
+const SWING_POS := Vector3(-4.55, 0.0, -5.85)
 const STOVE_POS := Vector3(3.15, 0.0, -5.6)
 const SCOOTER_HOME := Vector3(1.9, 0.0, -2.5)
 const DRYING_POS := Vector3(-6.4, 0.0, 1.4)
@@ -136,6 +139,16 @@ var _wake_acc: float = 0.0
 var _anim_t: float = 0.0
 var _current_target: Dictionary = {}
 
+# v6.2 Interactive Courtyard Decorations, Swimming Koi & Live Perks!
+var decor_nodes: Dictionary = {}
+var decor_chime_pivot: Node3D
+var decor_swing_pivot: Node3D
+var decor_swing_boost: float = 0.0
+var decor_fountain_pivot: Node3D
+var _fountain_drip_acc: float = 0.0
+var arch_light: OmniLight3D
+var koi_fish: Array[Dictionary] = []
+
 # Smooth sliding obstacle circles (x, z, radius) — snugger so walking never feels sticky!
 var obstacles: Array[Vector3] = [
 	Vector3(0.0, -9.5, 4.35),  # Main farmhouse body
@@ -157,11 +170,16 @@ func _ready() -> void:
 	_build_sky_and_lighting()
 	_build_terrain_and_water()
 	_build_architecture_and_props()
+	_build_courtyard_decor()
 	_build_foliage_and_trees()
 	_build_garden_plots()
 	_build_vehicles_and_cast()
 	_build_player_and_camera()
 	_build_ambient_particles()
+	refresh_decor("")
+	refresh_hero_outfit()
+	GameState.decor_changed.connect(func(did: String): refresh_decor(did))
+	GameState.outfit_changed.connect(func(_oid: String): refresh_hero_outfit())
 	_apply_preview_camera_if_requested()
 	_update_day_night_and_season(true)
 
@@ -657,6 +675,112 @@ func _build_architecture_and_props() -> void:
 		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(cmi)
 		cmi.look_at(Vector3(0.0, cpos.y * 0.72, 0.0), Vector3.UP)
+
+# ==========================================================
+# v6.2 INTERACTIVE 3D NOTICEBOARD, UNLOCKABLE COURTYARD DECOR, KOI SCHOOL & LIVE OUTFITS!
+# ==========================================================
+func _build_courtyard_decor() -> void:
+	# Always-present carved timber Courtyard Noticeboard (tap in 3D to open Daily Orders & Shop!)
+	var nb := _spawn_glb("decor_noticeboard.glb", NOTICEBOARD_POS, -0.38, 1.04)
+	_add_contact_shadow(nb, 1.05, 0.56, 0.42)
+
+	# 1. Woven Cat Bed & Ceramic Fish Bowls beside the Stone Table
+	var cb := _spawn_glb("decor_cat_bed.glb", Vector3(1.55, 0.0, 4.75), -0.65, 1.06)
+	_add_contact_shadow(cb, 0.78, 0.68, 0.40)
+	cb.visible = false
+	decor_nodes["cat_bed"] = cb
+
+	# 2. Curved Bamboo Porcelain Wind Chime Stand by the lotus shore
+	var wc := _spawn_glb("decor_wind_chime.glb", Vector3(4.35, 0.0, 2.35), -1.10, 1.05)
+	_add_contact_shadow(wc, 0.48, 0.48, 0.36)
+	decor_chime_pivot = wc.find_child("ChimePivot", true, false) as Node3D
+	wc.visible = false
+	decor_nodes["wind_chime"] = wc
+
+	# 3. Lashed Bamboo Courtyard Lantern Archway + real Warm Night OmniLight3D!
+	var la := _spawn_glb("decor_lantern_arch.glb", Vector3(-2.6, 0.0, -0.8), 0.16, 1.06)
+	arch_light = OmniLight3D.new()
+	arch_light.position = Vector3(0.0, 2.15, 0.0)
+	arch_light.light_color = Color(1.0, 0.76, 0.38)
+	arch_light.omni_range = 10.5
+	arch_light.light_energy = 0.0
+	la.add_child(arch_light)
+	la.visible = false
+	decor_nodes["lantern_arch"] = la
+
+	# 4. Shaded Purple & Jade Grapevine Pergola arching right over the pondside stone bench!
+	var gt := _spawn_glb("decor_grape_trellis.glb", Vector3(4.40, 0.0, 3.80), -PI * 0.42, 1.08)
+	_add_contact_shadow(gt, 2.25, 1.55, 0.28)
+	gt.visible = false
+	decor_nodes["grape_trellis"] = gt
+
+	# 5. Rustic Wooden Garden Swing nestled under the grand camphor tree shade!
+	var ws := _spawn_glb("decor_wooden_swing.glb", SWING_POS, 0.52, 1.02)
+	_add_contact_shadow(ws, 1.75, 0.96, 0.38)
+	decor_swing_pivot = ws.find_child("SwingPivot", true, false) as Node3D
+	ws.visible = false
+	decor_nodes["wooden_swing"] = ws
+
+	# 6. Bamboo Mountain-Spring Automatic Garden Irrigator (Shishi-odoshi!) at head of plots!
+	var bf := _spawn_glb("decor_bamboo_fountain.glb", Vector3(-6.80, 0.0, 4.05), 0.0, 1.12)
+	_add_contact_shadow(bf, 0.72, 0.72, 0.42)
+	decor_fountain_pivot = bf.find_child("PivotArm", true, false) as Node3D
+	bf.visible = false
+	decor_nodes["bamboo_fountain"] = bf
+
+	# 7. School of 5 Animated Calico 3D Pond Koi swimming gracefully in the lotus pond!
+	var koi_root := Node3D.new()
+	koi_root.visible = false
+	add_child(koi_root)
+	var koi_centers: Array[Vector3] = [
+		Vector3(11.6, WATER_Y - 0.02,  2.2),
+		Vector3(13.8, WATER_Y - 0.02, -1.8),
+		Vector3(10.8, WATER_Y - 0.02,  6.4),
+		Vector3(14.5, WATER_Y - 0.02,  5.2),
+		Vector3(12.6, WATER_Y - 0.02, -5.0)
+	]
+	for ki in range(koi_centers.size()):
+		var kn := _spawn_glb("decor_koi.glb", koi_centers[ki], randf() * TAU, 1.15 + float(ki % 2) * 0.16, koi_root)
+		koi_fish.append({
+			"node": kn,
+			"tail": kn.find_child("TailPivot", true, false),
+			"center": koi_centers[ki],
+			"rx": 1.6 + float(ki % 3) * 0.55,
+			"rz": 1.2 + float((ki + 1) % 3) * 0.50,
+			"spd": 0.48 + float(ki % 3) * 0.11,
+			"phase": float(ki) * 1.35
+		})
+	decor_nodes["koi_school"] = koi_root
+
+func refresh_decor(newly_bought: String = "") -> void:
+	for did in decor_nodes.keys():
+		var n: Node3D = decor_nodes[did]
+		var owned := GameState.has_decor(String(did))
+		n.visible = owned
+		if owned and String(did) == newly_bought:
+			var burst_pos := n.position + Vector3(0.0, 0.85, 0.0)
+			if String(did) == "koi_school":
+				burst_pos = Vector3(11.6, WATER_Y + 0.35, 2.2)
+			_spawn_vfx_burst("sparkle", burst_pos, 16)
+			_spawn_vfx_burst("leaf", burst_pos, 10)
+			SoundSynth.play_quest_done()
+	if newly_bought == "golden_harvest":
+		for i in range(8):
+			plot_bounce[i] = 1.0
+			_spawn_vfx_burst("sparkle", PLOT_POSITIONS[i] + Vector3(0.0, 0.45, 0.0), 6)
+		SoundSynth.play_quest_done()
+	if newly_bought == "bamboo_fountain":
+		for i in range(8):
+			GameState.plot_states[i]["watered"] = true
+			_spawn_vfx_burst("water", PLOT_POSITIONS[i] + Vector3(0.0, 0.50, 0.0), 6)
+
+func refresh_hero_outfit() -> void:
+	if not hero_model:
+		return
+	var spec := GameState.get_outfit_spec(GameState.active_outfit)
+	mat_lib.apply_hero_outfit(hero_model, spec)
+	if vfx_root and player_root:
+		_spawn_vfx_burst("sparkle", player_root.position + Vector3(0.0, 0.85, 0.0), 12)
 
 # ==========================================================
 # STUDIO GHIBLI / STYLE-4 3D TREES (Gnarled Blender Trunks + Layered Leaf Card Canopies!)
@@ -1708,12 +1832,27 @@ func perform_primary_action() -> void:
 		GameState.toast_requested.emit("从柳岸苇窝捡到了 %d 枚【青壳鸭蛋】！" % qty)
 	elif kind == "npc":
 		_interact_npc(_current_target["data"])
+	elif kind == "noticeboard":
+		_trigger_action("talk", 0.65, NOTICEBOARD_POS)
+		SoundSynth.play_ui_tap()
+		hub_requested.emit(0)
+	elif kind == "swing":
+		_interact_swing()
 	elif kind == "farmhouse":
 		_trigger_action("talk", 0.8, FARMHOUSE_DOOR_POS)
 		GameState.advance_day()
 		GameState.time_hours = 7.0
 		SoundSynth.play_harvest()
 		GameState.toast_requested.emit("在白墙黛瓦老屋美美睡了一觉，晨雾初散、体力全满！")
+
+func _interact_swing() -> void:
+	decor_swing_boost = 1.0
+	_trigger_action("talk", 0.9, SWING_POS)
+	_spawn_vfx_burst("leaf", SWING_POS + Vector3(0.0, 1.35, 0.0), 8)
+	_spawn_vfx_burst("sparkle", SWING_POS + Vector3(0.0, 1.20, 0.0), 8)
+	GameState.restore_stamina(25.0)
+	SoundSynth.play_harvest()
+	GameState.toast_requested.emit("在老樟树荫下轻轻荡起藤木秋千，清风拂面，体力 +25！")
 
 func _interact_plot(idx: int) -> void:
 	var st: Dictionary = GameState.plot_states[idx]
@@ -1730,9 +1869,10 @@ func _interact_plot(idx: int) -> void:
 		st["crop"] = ""
 		st["progress"] = 0.0
 		st["watered"] = false
-		GameState.add_item(crop_id, 2)
+		var yld := GameState.get_harvest_yield()
+		GameState.add_item(crop_id, yld)
 		SoundSynth.play_harvest()
-		GameState.toast_requested.emit("收获了 2 份新鲜「%s」！" % GameState.get_item_name(crop_id))
+		GameState.toast_requested.emit("收获了 %d 份新鲜「%s」！" % [yld, GameState.get_item_name(crop_id)])
 		GameState.save_game()
 		return
 
@@ -1761,9 +1901,9 @@ func _interact_plot(idx: int) -> void:
 		_spawn_vfx_burst("seed", ppos + Vector3(0, 0.42, 0), 9)
 		st["crop"] = sid
 		st["progress"] = 0.08
-		st["watered"] = (GameState.weather == "rain")
+		st["watered"] = (GameState.weather == "rain") or GameState.has_decor("bamboo_fountain")
 		SoundSynth.play_hoe()
-		GameState.toast_requested.emit("播下了「%s」种子，再点一次即可浇水！" % GameState.get_item_name(sid))
+		GameState.toast_requested.emit("播下了「%s」种子%s" % [GameState.get_item_name(sid), "，山泉竹筒已自动引水浇灌！" if GameState.has_decor("bamboo_fountain") else "，再点一次即可浇水！"])
 		return
 
 	if not bool(st["watered"]):
@@ -1788,39 +1928,46 @@ func _interact_cat() -> void:
 	_trigger_action("pet_cat", 1.15, cat_node.position)
 	_spawn_vfx_burst("heart", cat_node.position + Vector3(0, 0.55, 0), 7)
 	SoundSynth.play_cat_meow()
+	var bed_mult := 2 if GameState.has_decor("cat_bed") else 1
 	if GameState.get_item_count("dried_fish") > 0 and randf() < 0.45:
 		GameState.consume_item("dried_fish", 1)
-		GameState.cat_affection += 12
-		GameState.add_coins(48)
+		var aff := 12 * bed_mult
+		var bonus_c := 58 if bed_mult > 1 else 48
+		GameState.cat_affection += aff
+		GameState.add_coins(bonus_c)
 		SoundSynth.play_coin()
-		GameState.toast_requested.emit("小白美滋滋吃掉了咸香腊鱼干！亲密度 +12，蹭蹭你并叼来 48 铜钱！")
+		GameState.toast_requested.emit("小白美滋滋吃掉了咸香腊鱼干！亲密度 +%d，蹭蹭你并叼来 %d 铜钱！" % [aff, bonus_c])
 	else:
-		GameState.cat_affection += 3
+		var aff := 3 * bed_mult
+		GameState.cat_affection += aff
 		var quotes := [
 			"小白眯起金眼睛呼噜呼噜：『喵~ 今天的石板晒得暖洋洋的！』",
 			"小白翻出软乎乎的小肚子蹭着你的手心~",
 			"小白摇摇尾巴，从草丛里给你叼来了一枚亮晶晶的铜钱！"
 		]
 		GameState.toast_requested.emit(quotes[randi() % quotes.size()])
-		if randf() < 0.4:
-			GameState.add_coins(15)
+		if randf() < (0.72 if bed_mult > 1 else 0.40):
+			GameState.add_coins(22 if bed_mult > 1 else 15)
 			SoundSynth.play_coin()
 	GameState.save_game()
 
 func _interact_table() -> void:
 	_trigger_action("eat", 1.15, STONE_TABLE_POS)
 	_spawn_vfx_burst("sparkle", STONE_TABLE_POS + Vector3(0, 1.05, 0), 9)
+	var extra_e := GameState.get_rest_stamina_bonus()
 	for dish in GameState.DISH_RECIPES:
 		var did := String(dish["id"])
 		if GameState.get_item_count(did) > 0:
 			GameState.consume_item(did, 1)
-			GameState.restore_stamina(float(dish["energy"]))
+			var gain := float(dish["energy"]) + extra_e
+			GameState.restore_stamina(gain)
 			SoundSynth.play_harvest()
-			GameState.toast_requested.emit("坐在石凳上享用了「%s」，精神满满！" % String(dish["name"]))
+			GameState.toast_requested.emit("坐在石凳上享用了「%s」，体力 +%d 精神满满！" % [String(dish["name"]), int(gain)])
 			return
-	GameState.restore_stamina(20.0)
+	var base_gain := 20.0 + extra_e
+	GameState.restore_stamina(base_gain)
 	SoundSynth.play_water()
-	GameState.toast_requested.emit("在圆石桌吃了冰镇西瓜喝了凉茶，体力 +20！")
+	GameState.toast_requested.emit("在圆石桌吃了冰镇西瓜喝了凉茶，体力 +%d！" % int(base_gain))
 
 func _interact_drying() -> void:
 	_trigger_action("harvest", 0.85, DRYING_POS)
@@ -1926,8 +2073,11 @@ func handle_screen_tap(screen_pos: Vector2) -> void:
 			{"kind": "stove", "pos": STOVE_POS + Vector3(0, 0.65, 0), "walk": STOVE_POS + Vector3(0.0, 0.0, 1.0), "reach": 2.25, "rad": 1.35},
 			{"kind": "table", "pos": STONE_TABLE_POS + Vector3(0, 0.65, 0), "walk": STONE_TABLE_POS + Vector3(0.0, 0.0, 1.35), "reach": 2.35, "rad": 1.35},
 			{"kind": "drying", "pos": DRYING_POS + Vector3(0, 0.75, 0), "walk": DRYING_POS + Vector3(1.4, 0.0, 0.6), "reach": 2.45, "rad": 1.45},
+			{"kind": "noticeboard", "pos": NOTICEBOARD_POS + Vector3(0, 1.15, 0), "walk": NOTICEBOARD_POS + Vector3(0.2, 0.0, 1.1), "reach": 2.25, "rad": 1.35},
 			{"kind": "farmhouse", "pos": FARMHOUSE_DOOR_POS + Vector3(0, 1.1, 0), "walk": FARMHOUSE_DOOR_POS, "reach": 2.1, "rad": 1.35}
 		]
+		if GameState.has_decor("wooden_swing"):
+			cands.append({"kind": "swing", "pos": SWING_POS + Vector3(0, 1.0, 0), "walk": SWING_POS + Vector3(0.5, 0.0, 1.1), "reach": 2.35, "rad": 1.45})
 		for i in range(8):
 			cands.append({"kind": "plot", "idx": i, "pos": PLOT_POSITIONS[i] + Vector3(0, 0.35, 0), "walk": PLOT_POSITIONS[i], "reach": 1.85, "rad": 1.45})
 		if chicken_eggs_ready > 0:
@@ -2059,6 +2209,12 @@ func _execute_target(tgt: Dictionary) -> void:
 			GameState.toast_requested.emit("从柳岸苇窝捡到了 %d 枚【青壳鸭蛋】！" % qty)
 	elif kind == "npc":
 		_interact_npc(tgt["data"])
+	elif kind == "noticeboard":
+		_trigger_action("talk", 0.65, NOTICEBOARD_POS)
+		SoundSynth.play_ui_tap()
+		hub_requested.emit(0)
+	elif kind == "swing":
+		_interact_swing()
 	elif kind == "farmhouse":
 		_trigger_action("talk", 0.8, FARMHOUSE_DOOR_POS)
 		GameState.advance_day()
@@ -2451,13 +2607,14 @@ func _update_player_and_animation(delta: float) -> void:
 		hero_leg_r.rotation = hero_leg_r.rotation.lerp(lr_rot, sm)
 
 func _update_plots(delta: float) -> void:
+	var auto_irr := GameState.has_decor("bamboo_fountain")
 	for i in range(8):
 		var st: Dictionary = GameState.plot_states[i]
 		var vis: Dictionary = plot_visuals[i]
 		var cid := String(st["crop"])
 
 		if cid != "":
-			var is_wet := bool(st["watered"]) or (GameState.weather == "rain" and GameState.season_idx != 3)
+			var is_wet := bool(st["watered"]) or auto_irr or (GameState.weather == "rain" and GameState.season_idx != 3)
 			if is_wet and not bool(st["watered"]):
 				st["watered"] = true
 			if float(st["progress"]) < 1.0:
@@ -2465,7 +2622,7 @@ func _update_plots(delta: float) -> void:
 				st["progress"] = minf(1.0, float(st["progress"]) + (delta / gsec) * (2.1 if is_wet else 1.0))
 
 		var soil: MeshInstance3D = vis["soil"]
-		var wet := bool(st["watered"]) or (GameState.weather == "rain" and GameState.season_idx != 3)
+		var wet := bool(st["watered"]) or auto_irr or (GameState.weather == "rain" and GameState.season_idx != 3)
 		soil.material_override = mat_lib.soil_wet_mat if wet else mat_lib.soil_dry_mat
 
 		if String(vis["rendered_crop"]) != cid:
@@ -2744,6 +2901,48 @@ func _update_animals(delta: float) -> void:
 			else:
 				nar.rotation = nar.rotation.lerp(Vector3(sin(_anim_t * 1.8 + nph) * 0.06, 0.0, 0.08), sm)
 
+	# 5. Live Animated 3D Courtyard Decorations (Wind Chime, Wooden Swing, Bamboo Fountain & Swimming Koi!)
+	if decor_chime_pivot and GameState.has_decor("wind_chime"):
+		decor_chime_pivot.rotation.z = sin(_anim_t * 2.8) * 0.16 + sin(_anim_t * 5.2) * 0.05
+		decor_chime_pivot.rotation.x = cos(_anim_t * 2.1) * 0.10
+	if decor_swing_pivot and GameState.has_decor("wooden_swing"):
+		if decor_swing_boost > 0.0:
+			decor_swing_boost = maxf(0.0, decor_swing_boost - delta * 0.28)
+		var sw_amp := 0.09 + decor_swing_boost * 0.42
+		decor_swing_pivot.rotation.x = sin(_anim_t * (2.6 if decor_swing_boost > 0.05 else 1.4)) * sw_amp
+	if decor_fountain_pivot and GameState.has_decor("bamboo_fountain"):
+		var cyc := fmod(_anim_t * 0.55, 1.0)
+		var tilt := 0.0
+		if cyc < 0.70:
+			tilt = lerpf(-0.18, 0.12, cyc / 0.70)
+		elif cyc < 0.84:
+			tilt = lerpf(0.12, 0.52, (cyc - 0.70) / 0.14)
+		else:
+			tilt = lerpf(0.52, -0.18, (cyc - 0.84) / 0.16)
+		decor_fountain_pivot.rotation.x = tilt
+		_fountain_drip_acc += delta
+		if _fountain_drip_acc >= 0.45:
+			_fountain_drip_acc = 0.0
+			_spawn_vfx_burst("water", Vector3(-6.80, 0.58, 4.18), 2)
+	if GameState.has_decor("koi_school"):
+		for kf in koi_fish:
+			var kn: Node3D = kf["node"]
+			var kt: Node3D = kf.get("tail", null)
+			var t := _anim_t * float(kf["spd"]) + float(kf["phase"])
+			var c: Vector3 = kf["center"]
+			var rx := float(kf["rx"])
+			var rz := float(kf["rz"])
+			var nx := c.x + cos(t) * rx
+			var nz := c.z + sin(t * 2.0) * rz * 0.65
+			var prev := kn.position
+			kn.position = Vector3(nx, WATER_Y - 0.025 + sin(t * 3.0) * 0.012, nz)
+			var vel := kn.position - prev
+			vel.y = 0.0
+			if vel.length() > 0.0005:
+				kn.rotation.y = lerp_angle(kn.rotation.y, atan2(vel.x, vel.z), delta * 6.0)
+			if kt:
+				kt.rotation.y = sin(_anim_t * 9.5 + float(kf["phase"])) * 0.38
+
 func _spawn_steam_puff(pos: Vector3, scale_mul: float, col: Color) -> void:
 	if not vfx_root or steam_puffs.size() >= 26:
 		return
@@ -3007,6 +3206,8 @@ func _update_day_night_and_season(force: bool) -> void:
 		mat_lib.cloud_card_mat.albedo_color = Color(cloud_lit.r, cloud_lit.g, cloud_lit.b, lerpf(0.94, 0.48, night_f))
 	porch_light.light_energy = glow_f * 2.8
 	bench_light.light_energy = glow_f * 1.8
+	if arch_light:
+		arch_light.light_energy = (glow_f * 3.0) if GameState.has_decor("lantern_arch") else 0.0
 	scooter_spot.light_energy = 4.0 if (ride_mode == RideMode.SCOOTER and glow_f > 0.25) else 0.0
 	if force:
 		_refresh_held_tool_mesh()
@@ -3088,6 +3289,17 @@ func _update_proximity_prompt() -> void:
 	if dr < 2.7 and dr < best_d:
 		best_d = dr
 		best = {"kind": "drying", "label": "❖ 竹架晒网（晒腊鱼 / 收干货）", "btn": "晒货"}
+
+	var dnb := pos.distance_to(NOTICEBOARD_POS)
+	if dnb < 2.55 and dnb < best_d:
+		best_d = dnb
+		best = {"kind": "noticeboard", "label": "★ 乡邻点单告示栏 · 接单换钱 / 小院装扮", "btn": "告示"}
+
+	if GameState.has_decor("wooden_swing"):
+		var dsw := pos.distance_to(SWING_POS)
+		if dsw < 2.55 and dsw < best_d:
+			best_d = dsw
+			best = {"kind": "swing", "label": "✿ 轻荡老樟树藤木秋千（恢复体力）", "btn": "秋千"}
 
 	if chicken_eggs_ready > 0:
 		var de := pos.distance_to(chicken_egg_node.position)

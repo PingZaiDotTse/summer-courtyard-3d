@@ -332,13 +332,14 @@ func _finish_fishing(success: bool) -> void:
 	if success:
 		var roll := randf()
 		var catch_id := "carp"
-		if _from_boat and roll > 0.72:
+		var has_koi_school := GameState.has_decor("koi_school")
+		if (_from_boat and roll > (0.50 if has_koi_school else 0.72)) or (has_koi_school and roll > 0.80):
 			catch_id = "koi"
-		elif roll > 0.75:
+		elif roll > 0.72:
 			catch_id = "crayfish"
-		elif roll > 0.55:
+		elif roll > 0.52:
 			catch_id = "lotus"
-		elif roll > 0.32:
+		elif roll > 0.30:
 			catch_id = "shrimp"
 		GameState.add_item(catch_id, 1)
 		SoundSynth.play_harvest()
