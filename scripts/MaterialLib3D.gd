@@ -117,7 +117,18 @@ func _build_all_materials() -> void:
 	mats["mat_rope"]        = _surf("tex_woven_bamboo.jpg", "", Color(0.84, 0.76, 0.58), 1.5, 0.90, 0.0, Color.BLACK, 0.0, 0.06, 0.0, ink_mat_char)
 	mats["mat_brick"]       = _surf("tex_cobble_wall.jpg", "tex_cobble_wall_normal.png", Color(0.84, 0.60, 0.44), 1.2, 0.90, 0.0, Color.BLACK, 0.0, 0.06, 0.20, ink_mat_arch)
 	mats["mat_soil"]        = _surf("tex_garden_soil.jpg", "tex_garden_soil_normal.png", Color(0.82, 0.74, 0.64), 1.0, 0.95, 0.0, Color.BLACK, 0.0, 0.04)
-	mats["mat_watermelon"]  = _surf("tex_watermelon.jpg", "", Color(0.90, 0.88, 0.82), 1.0, 0.46, 0.0, Color.BLACK, 0.0, 0.12, 0.0, ink_mat_char)
+	mats["mat_watermelon"]  = _surf("tex_watermelon.jpg", "", Color(0.90, 0.88, 0.82), 1.0, 0.42, 0.0, Color.BLACK, 0.0, 0.12, 0.0, ink_mat_char)
+
+	# High-Detail v6.1 Hand-Painted Gourmet Food, Porcelain, Dried Fish, Botanical Leaf & Glazed Ceramic Materials!
+	mats["mat_porcelain_blue"]   = _surf("tex_porcelain_blue.jpg", "", Color(0.98, 0.98, 0.96), 1.0, 0.24, 0.0, Color.BLACK, 0.0, 0.14, 0.0, ink_mat_char)
+	mats["mat_watermelon_slice"] = _surf("tex_watermelon_slice.jpg", "", Color(0.98, 0.96, 0.94), 1.0, 0.26, 0.0, Color.BLACK, 0.0, 0.14, 0.0, ink_mat_char)
+	mats["mat_scallion_pancake"] = _surf("tex_scallion_pancake.jpg", "", Color(0.98, 0.94, 0.88), 1.0, 0.40, 0.0, Color.BLACK, 0.0, 0.12, 0.0, ink_mat_char)
+	mats["mat_dried_fish"]       = _surf("tex_dried_fish.jpg", "", Color(0.96, 0.92, 0.84), 1.0, 0.56, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	mats["mat_leaf_bokchoy"]     = _surf("tex_leaf_bokchoy.jpg", "", Color(0.96, 0.96, 0.90), 1.0, 0.68, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	mats["mat_leaf_cabbage"]     = _surf("tex_leaf_cabbage.jpg", "", Color(0.96, 0.96, 0.90), 1.0, 0.72, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	mats["mat_leaf_vine"]        = _surf("tex_leaf_vine.jpg", "", Color(0.94, 0.94, 0.86), 1.0, 0.74, 0.0, Color.BLACK, 0.0, 0.08, 0.0, ink_mat_char)
+	mats["mat_ceramic_glaze"]    = _surf("tex_ceramic_glaze.jpg", "", Color(0.95, 0.90, 0.84), 1.0, 0.30, 0.04, Color.BLACK, 0.0, 0.14, 0.0, ink_mat_char)
+	mats["mat_ember_glow"]       = _surf("", "", Color(1.0, 0.44, 0.12), 1.0, 0.45, 0.0, Color(1.0, 0.38, 0.08), 2.4, 0.0)
 
 	# Carved Traditional Wooden Lattice Windows + Cozy Shaded Interior Glass (glows golden amber at dusk & night!)
 	lattice_mat = _surf("tex_window_lattice.jpg", "tex_window_lattice_normal.png", Color(0.94, 0.88, 0.78), 1.0, 0.76, 0.0, Color(1.0, 0.74, 0.34), 0.0, 0.08, 0.0, ink_mat_char)

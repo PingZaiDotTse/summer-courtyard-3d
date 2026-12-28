@@ -89,7 +89,7 @@ var inventory: Dictionary = {
 	"dried_fish": 1
 }
 
-var table_dishes: Array = ["chilled_watermelon"]
+var table_dishes: Array = ["chilled_watermelon", "carp_soup", "garlic_crayfish"]
 var drying_slots: Array = [
 	{"item": "carp", "output": "dried_fish", "progress": 0.78},
 	{"item": "", "output": "", "progress": 0.0},

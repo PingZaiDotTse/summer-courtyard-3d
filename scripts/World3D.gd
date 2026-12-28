@@ -67,6 +67,11 @@ var ride_mode: int = RideMode.ON_FOOT
 var joy_input: Vector2 = Vector2.ZERO
 var walk_phase: float = 0.0
 var action_timer: float = 0.0
+var action_dur: float = 0.85
+var action_kind: String = ""
+var action_pos: Vector3 = Vector3.ZERO
+var _action_vfx_acc: float = 0.0
+var _turn_bank: float = 0.0
 var jump_y: float = 0.0
 var jump_vel: float = 0.0
 var _step_idx: int = 0
@@ -83,14 +88,25 @@ var _tap_marker_age: float = 99.0
 # Vehicles & Dynamic World Objects
 var scooter_node: Node3D
 var boat_node: Node3D
+var boat_oar_l: Node3D
+var boat_oar_r: Node3D
+var table_dish_root: Node3D
+var dish_scenes: Dictionary = {}
 var plot_visuals: Array[Dictionary] = []
+var plot_bounce: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 var crop_scenes: Dictionary = {}
 var plot_ring: MeshInstance3D
 
-# Living Cast
+# Living Cast (Articulated 4-Legged Cat, Flapping/Pecking Birds, Waving/Painting NPCs!)
 var cat_node: Node3D
+var cat_body: Node3D
 var cat_tail: Node3D
 var cat_head: Node3D
+var cat_leg_fl: Node3D
+var cat_leg_fr: Node3D
+var cat_leg_bl: Node3D
+var cat_leg_br: Node3D
+var cat_walk_phase: float = 0.0
 var cat_target: Vector3 = CAT_HOME
 var cat_pause: float = 2.5
 var cat_happy: float = 0.0
@@ -105,13 +121,17 @@ var duck_egg_node: Node3D
 var _egg_acc: float = 0.0
 var _duck_acc: float = 0.0
 
-# Ambient 3D Particles (Fireflies, Butterflies, Rain/Snow/Petals, Boat Wake Ripples, Laundry Sway)
+# Ambient 3D Particles & Expressive Action VFX (Hearts, Water Droplets, Soil Clods, Dust Puffs, Dish Steam & Chimney Smoke!)
 var laundry_items: Array[Node3D] = []
 var fireflies: Array[Dictionary] = []
 var butterflies: Array[Dictionary] = []
 var weather_flakes: Array[Dictionary] = []
 var wake_rings: Array[Dictionary] = []
 var wake_root: Node3D
+var vfx_root: Node3D
+var vfx_particles: Array[Dictionary] = []
+var steam_puffs: Array[Dictionary] = []
+var _steam_acc: float = 0.0
 var _wake_acc: float = 0.0
 var _anim_t: float = 0.0
 var _current_target: Dictionary = {}
@@ -148,6 +168,8 @@ func _ready() -> void:
 func _preload_crop_scenes() -> void:
 	for cid in ["bokchoy", "cabbage", "scallion", "eggplant", "tomato", "watermelon"]:
 		crop_scenes[cid] = load("res://assets/models3d/crop_" + cid + ".glb")
+	for did in ["chilled_watermelon", "carp_soup", "scallion_pancake", "braised_eggplant", "garlic_crayfish"]:
+		dish_scenes[did] = load("res://assets/models3d/dish_" + did + ".glb")
 
 func _spawn_glb(fname: String, pos: Vector3, rot_y: float = 0.0, sc: float = 1.0, parent_node: Node = null) -> Node3D:
 	var scene := load("res://assets/models3d/" + fname) as PackedScene
@@ -408,9 +430,13 @@ func _build_architecture_and_props() -> void:
 	# 1. Iconic 2-Story Jiangnan White-Wall Dark-Tile Farmhouse
 	_spawn_glb("farmhouse.glb", Vector3(FARMHOUSE_POS.x, 0.0, FARMHOUSE_POS.y), 0.0, 1.0)
 
-	# 2. Courtyard Landmarks (exact cozy layout matching photo-1.jpg!) + Grounded Contact AO Shadows
+	# 2. Courtyard Landmarks + Grounded Contact AO Shadows + Dynamic 3D Gourmet Feast on Stone Table!
 	var tbl_n := _spawn_glb("stone_table_set.glb", STONE_TABLE_POS, 0.2, 1.08)
 	_add_contact_shadow(tbl_n, 1.75, 1.75, 0.44)
+	table_dish_root = Node3D.new()
+	table_dish_root.position = Vector3(0.0, 0.815, 0.0)
+	tbl_n.add_child(table_dish_root)
+	refresh_table_dishes()
 	var dry_n := _spawn_glb("drying_pergola.glb", DRYING_POS, 0.14, 1.05)
 	_add_contact_shadow(dry_n, 2.55, 1.75, 0.40, Vector3(0.0, 0.0, 0.0))
 	_spawn_glb("wooden_dock.glb", Vector3(7.6, -0.42, -0.4), PI * 0.5, 1.05)
@@ -1039,16 +1065,23 @@ func _build_vehicles_and_cast() -> void:
 	scooter_spot.light_energy = 0.0
 	scooter_node.add_child(scooter_spot)
 
-	# 2. Rowable Wooden Rowboat moored beside wooden dock!
+	# 2. Rowable Wooden Rowboat with Articulated Oars moored beside wooden dock!
 	boat_node = _spawn_glb("rowboat.glb", BOAT_HOME, -0.35, 1.10)
+	boat_oar_l = boat_node.find_child("OarLPivot", true, false) as Node3D
+	boat_oar_r = boat_node.find_child("OarRPivot", true, false) as Node3D
 
-	# 3. White Cat 小白 + Grounded Contact AO Shadow
+	# 3. Fully Articulated White Cat 小白 (4 Moving Paws + Body + Head + Tail!) + Grounded Contact AO Shadow
 	cat_node = _spawn_glb("cat_white.glb", CAT_HOME, -0.6, 1.15)
 	_add_contact_shadow(cat_node, 0.36, 0.42, 0.44)
-	cat_tail = cat_node.find_child("TailPivot", true, false) as Node3D
-	cat_head = cat_node.find_child("HeadPivot", true, false) as Node3D
+	cat_body   = cat_node.find_child("BodyPivot", true, false) as Node3D
+	cat_tail   = cat_node.find_child("TailPivot", true, false) as Node3D
+	cat_head   = cat_node.find_child("HeadPivot", true, false) as Node3D
+	cat_leg_fl = cat_node.find_child("LegFLPivot", true, false) as Node3D
+	cat_leg_fr = cat_node.find_child("LegFRPivot", true, false) as Node3D
+	cat_leg_bl = cat_node.find_child("LegBLPivot", true, false) as Node3D
+	cat_leg_br = cat_node.find_child("LegBRPivot", true, false) as Node3D
 
-	# 4. Courtyard Rooster & 3 Hens + Grounded Contact AO Shadows
+	# 4. Articulated Courtyard Rooster & 3 Hens (Strutting Legs, Pecking Neck, Fluttering Wings!)
 	var ch_specs: Array[Dictionary] = [
 		{"glb": "rooster.glb", "pos": Vector3(-2.4, 0.0, 0.4), "sc": 1.15},
 		{"glb": "hen.glb",     "pos": Vector3(-3.8, 0.0, 2.8), "sc": 1.08},
@@ -1061,22 +1094,23 @@ func _build_vehicles_and_cast() -> void:
 		_add_contact_shadow(ch_n, 0.28, 0.32, 0.40)
 		chickens.append({
 			"node": ch_n,
+			"head": ch_n.find_child("HeadPivot", true, false),
+			"wing_l": ch_n.find_child("WingLPivot", true, false),
+			"wing_r": ch_n.find_child("WingRPivot", true, false),
+			"leg_l": ch_n.find_child("LegLPivot", true, false),
+			"leg_r": ch_n.find_child("LegRPivot", true, false),
 			"target": p + Vector3(randf_range(-2.2, 2.2), 0.0, randf_range(-2.2, 2.2)),
 			"pause": randf_range(1.0, 3.0),
-			"phase": randf() * TAU
+			"phase": randf() * TAU,
+			"flutter": 0.0,
+			"next_flutter": randf_range(3.5, 9.0)
 		})
 
-	chicken_egg_node = Node3D.new()
-	chicken_egg_node.position = Vector3(-3.5, 0.0, -0.6)
-	var em := SphereMesh.new(); em.radius = 0.11; em.height = 0.26
-	var emat := StandardMaterial3D.new(); emat.albedo_color = Color(0.88, 0.80, 0.66)
-	for ex in [-0.11, 0.09]:
-		var emi := MeshInstance3D.new(); emi.mesh = em; emi.position = Vector3(ex, 0.10, 0.0)
-		emi.material_override = emat; chicken_egg_node.add_child(emi)
-	_add_contact_shadow(chicken_egg_node, 0.26, 0.22, 0.36)
-	add_child(chicken_egg_node)
+	# Woven golden straw chicken egg nest (replaces floating raw white spheres!)
+	chicken_egg_node = _spawn_glb("egg_nest_chicken.glb", Vector3(-3.5, 0.0, -0.6), 0.4, 1.18)
+	_add_contact_shadow(chicken_egg_node, 0.42, 0.42, 0.40)
 
-	# 5. Swimming White Geese & Mallard Ducks in the Emerald Lotus Pond!
+	# 5. Swimming Articulated White Geese & Mallard Ducks in the Emerald Lotus Pond!
 	var wf_specs: Array[Dictionary] = [
 		{"glb": "goose.glb", "pos": Vector3(11.4, WATER_Y, 4.2),  "spd": 1.15, "sc": 1.15},
 		{"glb": "goose.glb", "pos": Vector3(14.8, WATER_Y, -3.5), "spd": 1.05, "sc": 1.10},
@@ -1088,20 +1122,22 @@ func _build_vehicles_and_cast() -> void:
 		var wn := _spawn_glb(String(wf["glb"]), wf["pos"], randf() * TAU, float(wf["sc"]))
 		waterfowl.append({
 			"node": wn,
+			"head": wn.find_child("HeadPivot", true, false),
+			"wing_l": wn.find_child("WingLPivot", true, false),
+			"wing_r": wn.find_child("WingRPivot", true, false),
 			"target": Vector3(randf_range(9.5, 22.0), WATER_Y, randf_range(-10.0, 16.0)),
 			"speed": float(wf["spd"]),
-			"phase": randf() * TAU
+			"phase": randf() * TAU,
+			"dabble": 0.0,
+			"next_dabble": randf_range(3.0, 8.5),
+			"wake_cd": randf_range(0.5, 2.0)
 		})
 
-	duck_egg_node = Node3D.new()
-	duck_egg_node.position = Vector3(6.0, 0.0, 7.2)
-	var demat := StandardMaterial3D.new(); demat.albedo_color = Color(0.68, 0.82, 0.78)
-	var demi := MeshInstance3D.new(); demi.mesh = em; demi.position = Vector3(0, 0.10, 0)
-	demi.material_override = demat; duck_egg_node.add_child(demi)
-	_add_contact_shadow(duck_egg_node, 0.22, 0.22, 0.36)
-	add_child(duck_egg_node)
+	# Woven reed duck egg nest by the willow shore!
+	duck_egg_node = _spawn_glb("egg_nest_duck.glb", Vector3(6.0, 0.0, 7.2), -0.5, 1.15)
+	_add_contact_shadow(duck_egg_node, 0.40, 0.40, 0.38)
 
-	# 6. 3 Sculpted Animal Crossing 3D Visiting Story NPCs (clean storybook view, zero floating text clutter!)
+	# 6. 3 Sculpted Articulated Visiting Story NPCs (Breathing, Greeting Waves & Live Easel Painting!)
 	var npc_defs: Array[Dictionary] = [
 		{
 			"id": "grandma_wang", "name": "隔壁王奶奶", "role": "热心肠老邻",
@@ -1153,7 +1189,11 @@ func _build_vehicles_and_cast() -> void:
 		var nn := _spawn_glb(String(nd["glb"]), p, float(nd["rot"]), 1.12)
 		_add_contact_shadow(nn, 0.48, 0.48, 0.44)
 		nd["node"] = nn
+		nd["torso"] = nn.find_child("TorsoPivot", true, false)
 		nd["head"] = nn.find_child("HeadPivot", true, false)
+		nd["arm_l"] = nn.find_child("ArmLPivot", true, false)
+		nd["arm_r"] = nn.find_child("ArmRPivot", true, false)
+		nd["base_rot"] = float(nd["rot"])
 		npcs.append(nd)
 
 	# Wooden painting easel beside Painter Lin!
@@ -1243,6 +1283,8 @@ func _refresh_held_tool_mesh() -> void:
 func _build_ambient_particles() -> void:
 	wake_root = Node3D.new()
 	add_child(wake_root)
+	vfx_root = Node3D.new()
+	add_child(vfx_root)
 
 	# Soft Glowing Tap-to-Walk Target Ripple Ring on the ground
 	var tm := TorusMesh.new()
@@ -1351,14 +1393,31 @@ func cycle_zoom() -> void:
 		cam_pitch_target = -0.44
 		GameState.toast_requested.emit("航拍全景 · 饱览江南梯田、石拱桥与荷塘")
 
+var _preview_look_override: Vector3 = Vector3.ZERO
+
 func _apply_preview_camera_if_requested() -> void:
 	var mode := OS.get_environment("PREVIEW_CAM")
 	if mode == "closeup":
-		player_root.position = Vector3(0.0, 0.0, 5.4)
-		hero_model.rotation.y = 0.28
-		cam_yaw = 0.24; cam_yaw_target = 0.24
-		cam_pitch = -0.16; cam_pitch_target = -0.16
-		cam_dist = 5.2; cam_dist_target = 5.2
+		player_root.position = Vector3(0.55, 0.0, 5.25)
+		hero_model.rotation.y = 0.55
+		_preview_look_override = Vector3(0.35, 0.82, 4.95)
+		cam_yaw = 0.55; cam_yaw_target = 0.55
+		cam_pitch = -0.24; cam_pitch_target = -0.24
+		cam_dist = 4.65; cam_dist_target = 4.65
+	elif mode == "table_food":
+		player_root.position = Vector3(-2.6, 0.0, 3.6)
+		hero_model.rotation.y = 1.2
+		_preview_look_override = STONE_TABLE_POS + Vector3(0.0, 0.92, 0.0)
+		cam_yaw = 0.18; cam_yaw_target = 0.18
+		cam_pitch = -0.58; cam_pitch_target = -0.58
+		cam_dist = 2.65; cam_dist_target = 2.65
+	elif mode == "garden_crops":
+		player_root.position = Vector3(-2.6, 0.0, 6.4)
+		hero_model.rotation.y = -1.35
+		_preview_look_override = Vector3(-6.4, 0.68, 6.2)
+		cam_yaw = 0.42; cam_yaw_target = 0.42
+		cam_pitch = -0.34; cam_pitch_target = -0.34
+		cam_dist = 6.2; cam_dist_target = 6.2
 	elif mode == "pond":
 		player_root.position = Vector3(5.6, 0.0, 0.6)
 		hero_model.rotation.y = 1.3
@@ -1375,6 +1434,18 @@ func _apply_preview_camera_if_requested() -> void:
 		cam_yaw = -0.28; cam_yaw_target = -0.28
 		cam_pitch = -0.34; cam_pitch_target = -0.34
 		cam_dist = 17.5; cam_dist_target = 17.5
+	var pact := OS.get_environment("PREVIEW_ACTION")
+	if pact != "":
+		if pact == "pet_cat":
+			cat_node.position = player_root.position + Vector3(0.46, 0.0, 0.62)
+			cat_happy = 2.8
+			_trigger_action("pet_cat", 2.4, cat_node.position)
+			_spawn_vfx_burst("heart", cat_node.position + Vector3(0, 0.55, 0), 6)
+		elif pact == "water":
+			GameState.active_tool = GameState.ToolType.WATERING_CAN
+			_refresh_held_tool_mesh()
+			_trigger_action("water", 2.4, player_root.position + Vector3(0.6, 0.0, 0.7))
+			_spawn_vfx_burst("water", player_root.position + Vector3(0.45, 0.55, 0.55), 10)
 	_sync_camera_transform(1.0)
 
 func _sync_camera_transform(alpha: float) -> void:
@@ -1383,7 +1454,7 @@ func _sync_camera_transform(alpha: float) -> void:
 	cam_pitch = lerpf(cam_pitch, cam_pitch_target, alpha)
 	cam_dist = lerpf(cam_dist, cam_dist_target, alpha)
 	var look_lift := 1.95 if ride_mode == RideMode.ON_FOOT else 1.55
-	var target_pt := player_root.position + Vector3(0.0, look_lift, -0.65 if ride_mode == RideMode.ON_FOOT else 0.0)
+	var target_pt := _preview_look_override if _preview_look_override != Vector3.ZERO else (player_root.position + Vector3(0.0, look_lift, -0.65 if ride_mode == RideMode.ON_FOOT else 0.0))
 	cam_pivot.position = cam_pivot.position.lerp(target_pt, alpha)
 	var cos_p := cos(cam_pitch)
 	var offset := Vector3(
@@ -1399,10 +1470,134 @@ func _sync_camera_transform(alpha: float) -> void:
 	camera.look_at(cam_pivot.position, Vector3.UP)
 
 # ==========================================================
-# ACTIONS, VEHICLES, FARMING & INTERACTIONS
+# DYNAMIC 3D GOURMET TABLE DISHES, EXPRESSIVE ACTIONS & 3D VFX
 # ==========================================================
 func refresh_table_dishes() -> void:
-	pass
+	if not table_dish_root:
+		return
+	for c in table_dish_root.get_children():
+		c.queue_free()
+	var slots: Array[Dictionary] = [
+		{"pos": Vector3(-0.28, 0.0,  0.30), "rot": 0.25, "sc": 1.06},
+		{"pos": Vector3( 0.28, 0.0,  0.32), "rot": -0.40, "sc": 1.06},
+		{"pos": Vector3(-0.25, 0.0, -0.44), "rot": 1.25, "sc": 1.04}
+	]
+	var dishes: Array = GameState.table_dishes
+	var pdish := OS.get_environment("PREVIEW_DISHES")
+	if pdish != "":
+		dishes = Array(pdish.split(",", false))
+	for i in range(mini(dishes.size(), slots.size())):
+		var did := String(dishes[i])
+		var scn: PackedScene = dish_scenes.get(did, dish_scenes.get("chilled_watermelon", null))
+		if scn == null:
+			continue
+		var inst := scn.instantiate() as Node3D
+		var sl: Dictionary = slots[i]
+		inst.position = sl["pos"]
+		inst.rotation.y = float(sl["rot"])
+		var s := float(sl["sc"])
+		inst.scale = Vector3(s, s, s)
+		mat_lib.apply_materials_to_glb(inst)
+		table_dish_root.add_child(inst)
+
+func _trigger_action(kind: String, dur: float, target_pos: Vector3 = Vector3.ZERO) -> void:
+	action_kind = kind
+	action_dur = dur
+	action_timer = dur
+	action_pos = target_pos if target_pos != Vector3.ZERO else (player_root.position + Vector3(0, 0.5, 0))
+	_action_vfx_acc = 0.0
+	if target_pos != Vector3.ZERO and ride_mode == RideMode.ON_FOOT:
+		var d := target_pos - player_root.position
+		d.y = 0.0
+		if d.length() > 0.08:
+			hero_model.rotation.y = atan2(d.x, d.z)
+
+func _make_heart_mesh(rad: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pts: Array[Vector2] = []
+	var segs := 18
+	for i in range(segs):
+		var a := float(i) / float(segs) * TAU
+		var x := 16.0 * pow(sin(a), 3.0) / 16.0 * rad
+		var y := (13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a)) / 16.0 * rad
+		pts.append(Vector2(x, y))
+	var th := rad * 0.34
+	var cf := Vector3(0.0, 0.0,  th)
+	var cb := Vector3(0.0, 0.0, -th)
+	for i in range(segs):
+		var p0 := pts[i]
+		var p1 := pts[(i + 1) % segs]
+		var vf0 := Vector3(p0.x, p0.y,  th * 0.45)
+		var vf1 := Vector3(p1.x, p1.y,  th * 0.45)
+		var vb0 := Vector3(p0.x, p0.y, -th * 0.45)
+		var vb1 := Vector3(p1.x, p1.y, -th * 0.45)
+		# Front fan
+		st.add_vertex(cf); st.add_vertex(vf1); st.add_vertex(vf0)
+		# Back fan
+		st.add_vertex(cb); st.add_vertex(vb0); st.add_vertex(vb1)
+		# Edge strip
+		st.add_vertex(vf0); st.add_vertex(vf1); st.add_vertex(vb1)
+		st.add_vertex(vf0); st.add_vertex(vb1); st.add_vertex(vb0)
+	st.generate_normals()
+	return st.commit()
+
+func _spawn_vfx_burst(kind: String, pos: Vector3, count: int = 8) -> void:
+	if not vfx_root or vfx_particles.size() >= 84:
+		return
+	var col := Color(1.0, 0.92, 0.44, 0.92)
+	var rad := 0.05
+	var up_spd := 2.4
+	var spread := 1.4
+	var grav := 5.8
+	var life := 0.72
+	var emit_s := 1.2
+	if kind == "water":
+		col = Color(0.46, 0.84, 1.0, 0.88); rad = 0.042; up_spd = 2.0; spread = 1.1; grav = 7.4; life = 0.62; emit_s = 0.3
+	elif kind == "soil":
+		col = Color(0.46, 0.30, 0.18, 0.95); rad = 0.055; up_spd = 2.8; spread = 1.6; grav = 9.2; life = 0.64; emit_s = 0.0
+	elif kind == "heart":
+		col = Color(1.0, 0.30, 0.46, 0.96); rad = 0.115; up_spd = 1.15; spread = 0.55; grav = -0.35; life = 1.35; emit_s = 0.85
+	elif kind == "dust":
+		col = Color(0.86, 0.80, 0.66, 0.55); rad = 0.075; up_spd = 0.7; spread = 0.5; grav = -0.3; life = 0.52; emit_s = 0.0
+	elif kind == "seed":
+		col = Color(0.96, 0.86, 0.40, 0.95); rad = 0.036; up_spd = 2.1; spread = 1.2; grav = 7.2; life = 0.58; emit_s = 0.6
+	elif kind == "leaf":
+		col = Color(0.56, 0.92, 0.42, 0.95); rad = 0.056; up_spd = 2.6; spread = 1.5; grav = 3.2; life = 0.92; emit_s = 0.9
+
+	var pmesh: Mesh
+	if kind == "heart":
+		pmesh = _make_heart_mesh(rad)
+	else:
+		var sm := SphereMesh.new()
+		sm.radius = rad; sm.height = rad * 2.0
+		sm.radial_segments = 8; sm.rings = 5
+		pmesh = sm
+	for _i in range(count):
+		var mi := MeshInstance3D.new()
+		mi.mesh = pmesh
+		var m := StandardMaterial3D.new()
+		m.albedo_color = col
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		if kind == "heart":
+			m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		elif emit_s > 0.0:
+			m.emission_enabled = true
+			m.emission = Color(col.r, col.g, col.b)
+			m.emission_energy_multiplier = emit_s
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = pos + Vector3(randf_range(-0.18, 0.18), randf_range(0.0, 0.16), randf_range(-0.18, 0.18))
+		vfx_root.add_child(mi)
+		var ang := randf() * TAU
+		var spd := randf_range(0.35, 1.0) * spread
+		vfx_particles.append({
+			"node": mi, "mat": m,
+			"vel": Vector3(cos(ang) * spd, randf_range(0.65, 1.25) * up_spd, sin(ang) * spd),
+			"grav": grav, "age": 0.0, "life": life * randf_range(0.85, 1.15), "kind": kind
+		})
 
 func trigger_jump_or_horn() -> void:
 	if ride_mode == RideMode.SCOOTER:
@@ -1412,16 +1607,16 @@ func trigger_jump_or_horn() -> void:
 		SoundSynth.play_splash()
 		_spawn_wake_ring(player_root.position)
 	elif jump_y <= 0.02:
-		jump_vel = 5.4
+		jump_vel = 5.6
+		_spawn_vfx_burst("dust", player_root.position + Vector3(0, 0.08, 0), 5)
 
 func perform_primary_action() -> void:
-	action_timer = 0.55
-
 	if ride_mode == RideMode.SCOOTER:
 		ride_mode = RideMode.ON_FOOT
 		scooter_node.reparent(self, true)
 		scooter_node.position.y = get_terrain_height(scooter_node.position.x, scooter_node.position.z)
 		player_root.position += Vector3(-1.1, 0.0, 0.6)
+		player_root.rotation.z = 0.0
 		hero_model.position = Vector3.ZERO
 		_refresh_held_tool_mesh()
 		GameState.toast_requested.emit("停好小电驴，步行漫游小院~")
@@ -1438,14 +1633,17 @@ func perform_primary_action() -> void:
 			SoundSynth.play_splash()
 			GameState.toast_requested.emit("系好小木船缆绳，登上了木栈道")
 		else:
+			_trigger_action("fish", 0.95, player_root.position + Vector3(1.5, 0, 0))
 			SoundSynth.play_splash()
 			GameState.minigame_requested.emit("fishing", {"from_boat": true})
 		return
 
 	if _current_target.is_empty():
 		if GameState.active_tool == GameState.ToolType.HOE:
+			_trigger_action("hoe", 0.85, player_root.position + Vector3(sin(hero_model.rotation.y), 0, cos(hero_model.rotation.y)) * 0.9)
 			SoundSynth.play_hoe()
 		elif GameState.active_tool == GameState.ToolType.WATERING_CAN:
+			_trigger_action("water", 1.0, player_root.position + Vector3(sin(hero_model.rotation.y), 0, cos(hero_model.rotation.y)) * 0.9)
 			SoundSynth.play_water()
 		return
 
@@ -1479,9 +1677,14 @@ func perform_primary_action() -> void:
 		SoundSynth.play_splash()
 		GameState.toast_requested.emit("解缆泛舟！自由划向碧绿荷塘深处，远离木栈道还可船上垂钓")
 	elif kind == "dock_fish":
+		GameState.active_tool = GameState.ToolType.FISHING_ROD
+		_refresh_held_tool_mesh()
+		_trigger_action("fish", 0.95, DOCK_POS + Vector3(2.8, 0.0, 0.0))
+		_spawn_wake_ring(DOCK_POS + Vector3(2.8, 0.0, 0.0))
 		SoundSynth.play_splash()
 		GameState.minigame_requested.emit("fishing", {"from_boat": false})
 	elif kind == "stove":
+		_trigger_action("cook", 1.20, STOVE_POS)
 		GameState.minigame_requested.emit("cooking", {})
 	elif kind == "table":
 		_interact_table()
@@ -1490,18 +1693,23 @@ func perform_primary_action() -> void:
 	elif kind == "chicken_egg":
 		var qty := chicken_eggs_ready
 		chicken_eggs_ready = 0
+		_trigger_action("harvest", 0.85, chicken_egg_node.position)
+		_spawn_vfx_burst("sparkle", chicken_egg_node.position + Vector3(0, 0.3, 0), 8)
 		GameState.add_item("egg", qty)
 		SoundSynth.play_rooster()
-		GameState.toast_requested.emit("拾起了 %d 枚热乎乎的【土鸡蛋】！" % qty)
+		GameState.toast_requested.emit("从草窝拾起了 %d 枚热乎乎的【土鸡蛋】！" % qty)
 	elif kind == "duck_egg":
 		var qty := duck_eggs_ready
 		duck_eggs_ready = 0
+		_trigger_action("harvest", 0.85, duck_egg_node.position)
+		_spawn_vfx_burst("sparkle", duck_egg_node.position + Vector3(0, 0.3, 0), 8)
 		GameState.add_item("duck_egg", qty)
 		SoundSynth.play_duck()
-		GameState.toast_requested.emit("在柳岸苇丛捡到了 %d 枚【青壳鸭蛋】！" % qty)
+		GameState.toast_requested.emit("从柳岸苇窝捡到了 %d 枚【青壳鸭蛋】！" % qty)
 	elif kind == "npc":
 		_interact_npc(_current_target["data"])
 	elif kind == "farmhouse":
+		_trigger_action("talk", 0.8, FARMHOUSE_DOOR_POS)
 		GameState.advance_day()
 		GameState.time_hours = 7.0
 		SoundSynth.play_harvest()
@@ -1510,10 +1718,15 @@ func perform_primary_action() -> void:
 func _interact_plot(idx: int) -> void:
 	var st: Dictionary = GameState.plot_states[idx]
 	var crop_id := String(st["crop"])
+	var ppos := PLOT_POSITIONS[idx]
 
 	if crop_id != "" and float(st["progress"]) >= 1.0:
 		GameState.active_tool = GameState.ToolType.HAND
 		_refresh_held_tool_mesh()
+		_trigger_action("harvest", 0.90, ppos)
+		plot_bounce[idx] = 1.0
+		_spawn_vfx_burst("leaf", ppos + Vector3(0, 0.35, 0), 10)
+		_spawn_vfx_burst("sparkle", ppos + Vector3(0, 0.45, 0), 8)
 		st["crop"] = ""
 		st["progress"] = 0.0
 		st["watered"] = false
@@ -1528,6 +1741,9 @@ func _interact_plot(idx: int) -> void:
 			return
 		GameState.active_tool = GameState.ToolType.HOE
 		_refresh_held_tool_mesh()
+		_trigger_action("hoe", 0.85, ppos)
+		plot_bounce[idx] = 0.85
+		_spawn_vfx_burst("soil", ppos + Vector3(0, 0.20, 0), 10)
 		st["tilled"] = true
 		SoundSynth.play_hoe()
 		GameState.toast_requested.emit("翻松了第 %d 块肥沃菜畦！" % (idx + 1))
@@ -1540,6 +1756,9 @@ func _interact_plot(idx: int) -> void:
 			return
 		GameState.active_tool = GameState.ToolType.SEEDS
 		_refresh_held_tool_mesh()
+		_trigger_action("seed", 0.80, ppos)
+		plot_bounce[idx] = 0.95
+		_spawn_vfx_burst("seed", ppos + Vector3(0, 0.42, 0), 9)
 		st["crop"] = sid
 		st["progress"] = 0.08
 		st["watered"] = (GameState.weather == "rain")
@@ -1552,6 +1771,9 @@ func _interact_plot(idx: int) -> void:
 			return
 		GameState.active_tool = GameState.ToolType.WATERING_CAN
 		_refresh_held_tool_mesh()
+		_trigger_action("water", 1.05, ppos)
+		plot_bounce[idx] = 0.90
+		_spawn_vfx_burst("water", ppos + Vector3(0, 0.55, 0), 12)
 		st["watered"] = true
 		st["progress"] = minf(1.0, float(st["progress"]) + 0.16)
 		SoundSynth.play_water()
@@ -1561,8 +1783,10 @@ func _interact_plot(idx: int) -> void:
 	GameState.toast_requested.emit("「%s」正沐浴阳光成长中（%d%%）" % [GameState.get_item_name(crop_id), int(float(st["progress"]) * 100.0)])
 
 func _interact_cat() -> void:
-	cat_happy = 2.6
-	cat_pause = 4.5
+	cat_happy = 2.8
+	cat_pause = 4.8
+	_trigger_action("pet_cat", 1.15, cat_node.position)
+	_spawn_vfx_burst("heart", cat_node.position + Vector3(0, 0.55, 0), 7)
 	SoundSynth.play_cat_meow()
 	if GameState.get_item_count("dried_fish") > 0 and randf() < 0.45:
 		GameState.consume_item("dried_fish", 1)
@@ -1584,6 +1808,8 @@ func _interact_cat() -> void:
 	GameState.save_game()
 
 func _interact_table() -> void:
+	_trigger_action("eat", 1.15, STONE_TABLE_POS)
+	_spawn_vfx_burst("sparkle", STONE_TABLE_POS + Vector3(0, 1.05, 0), 9)
 	for dish in GameState.DISH_RECIPES:
 		var did := String(dish["id"])
 		if GameState.get_item_count(did) > 0:
@@ -1597,6 +1823,7 @@ func _interact_table() -> void:
 	GameState.toast_requested.emit("在圆石桌吃了冰镇西瓜喝了凉茶，体力 +20！")
 
 func _interact_drying() -> void:
+	_trigger_action("harvest", 0.85, DRYING_POS)
 	for i in range(GameState.drying_slots.size()):
 		var sl: Dictionary = GameState.drying_slots[i]
 		if String(sl["item"]) != "" and float(sl["progress"]) >= 1.0:
@@ -1605,6 +1832,7 @@ func _interact_drying() -> void:
 			sl["output"] = ""
 			sl["progress"] = 0.0
 			GameState.add_item(out_id, 1)
+			_spawn_vfx_burst("sparkle", DRYING_POS + Vector3(0, 1.15, 0), 9)
 			SoundSynth.play_harvest()
 			GameState.toast_requested.emit("收下了晒得金黄喷香的「%s」！" % GameState.get_item_name(out_id))
 			GameState.save_game()
@@ -1628,6 +1856,8 @@ func _interact_drying() -> void:
 	GameState.toast_requested.emit("竹匾正在盛夏阳光下慢慢晒透…")
 
 func _interact_npc(nd: Dictionary) -> void:
+	var nn: Node3D = nd["node"]
+	_trigger_action("talk", 0.85, nn.position)
 	var qid := String(nd["quest_id"])
 	var need_item := String(nd["need_item"])
 	var need_count := int(nd["need_count"])
@@ -1638,6 +1868,7 @@ func _interact_npc(nd: Dictionary) -> void:
 	if not completed and GameState.get_item_count(need_item) >= need_count:
 		GameState.consume_item(need_item, need_count)
 		GameState.complete_quest(qid, reward)
+		_spawn_vfx_burst("sparkle", nn.position + Vector3(0, 1.35, 0), 12)
 		SoundSynth.play_quest_done()
 		GameState.dialogue_requested.emit(npc_tag, String(nd["role"]), nd["done"], reward, qid)
 	elif completed:
@@ -1763,7 +1994,6 @@ func _show_tap_marker(pos: Vector3) -> void:
 
 func _execute_target(tgt: Dictionary) -> void:
 	var kind := String(tgt.get("kind", ""))
-	action_timer = 0.50
 	if kind == "plot":
 		_interact_plot(int(tgt["idx"]))
 	elif kind == "cat":
@@ -1798,9 +2028,12 @@ func _execute_target(tgt: Dictionary) -> void:
 	elif kind == "dock_fish":
 		GameState.active_tool = GameState.ToolType.FISHING_ROD
 		_refresh_held_tool_mesh()
+		_trigger_action("fish", 0.95, DOCK_POS + Vector3(2.8, 0.0, 0.0))
+		_spawn_wake_ring(DOCK_POS + Vector3(2.8, 0.0, 0.0))
 		SoundSynth.play_splash()
 		GameState.minigame_requested.emit("fishing", {"from_boat": false})
 	elif kind == "stove":
+		_trigger_action("cook", 1.20, STOVE_POS)
 		GameState.minigame_requested.emit("cooking", {})
 	elif kind == "table":
 		_interact_table()
@@ -1810,19 +2043,24 @@ func _execute_target(tgt: Dictionary) -> void:
 		if chicken_eggs_ready > 0:
 			var qty := chicken_eggs_ready
 			chicken_eggs_ready = 0
+			_trigger_action("harvest", 0.85, chicken_egg_node.position)
+			_spawn_vfx_burst("sparkle", chicken_egg_node.position + Vector3(0, 0.3, 0), 8)
 			GameState.add_item("egg", qty)
 			SoundSynth.play_rooster()
-			GameState.toast_requested.emit("拾起了 %d 枚热乎乎的【土鸡蛋】！" % qty)
+			GameState.toast_requested.emit("从草窝拾起了 %d 枚热乎乎的【土鸡蛋】！" % qty)
 	elif kind == "duck_egg":
 		if duck_eggs_ready > 0:
 			var qty := duck_eggs_ready
 			duck_eggs_ready = 0
+			_trigger_action("harvest", 0.85, duck_egg_node.position)
+			_spawn_vfx_burst("sparkle", duck_egg_node.position + Vector3(0, 0.3, 0), 8)
 			GameState.add_item("duck_egg", qty)
 			SoundSynth.play_duck()
-			GameState.toast_requested.emit("在柳岸苇丛捡到了 %d 枚【青壳鸭蛋】！" % qty)
+			GameState.toast_requested.emit("从柳岸苇窝捡到了 %d 枚【青壳鸭蛋】！" % qty)
 	elif kind == "npc":
 		_interact_npc(tgt["data"])
 	elif kind == "farmhouse":
+		_trigger_action("talk", 0.8, FARMHOUSE_DOOR_POS)
 		GameState.advance_day()
 		GameState.time_hours = 7.0
 		SoundSynth.play_harvest()
@@ -1928,11 +2166,14 @@ func _update_player_and_animation(delta: float) -> void:
 	SoundSynth.set_scooter_engine(ride_mode == RideMode.SCOOTER, move_mag if moving else 0.0)
 
 	var spd := (4.8 * move_mag) if ride_mode == RideMode.ON_FOOT else ((10.0 * move_mag) if ride_mode == RideMode.SCOOTER else (5.0 * move_mag))
+	var yaw_diff := 0.0
 	if moving:
 		var target_yaw := atan2(move_dir.x, move_dir.z)
 		if ride_mode == RideMode.ON_FOOT:
+			yaw_diff = angle_difference(hero_model.rotation.y, target_yaw)
 			hero_model.rotation.y = lerp_angle(hero_model.rotation.y, target_yaw, delta * 13.0)
 		else:
+			yaw_diff = angle_difference(player_root.rotation.y, target_yaw)
 			player_root.rotation.y = lerp_angle(player_root.rotation.y, target_yaw, delta * 8.0)
 
 		var cand_x := player_root.position.x + move_dir.x * spd * delta
@@ -1968,15 +2209,28 @@ func _update_player_and_animation(delta: float) -> void:
 				var on_dock_or_bridge := (px_s >= 5.6 and px_s <= 9.6 and absf(pz_s + 0.4) <= 1.25) or (px_s >= -6.2 and px_s <= 2.4 and absf(pz_s + 22.2) <= 1.6)
 				var on_stone := on_dock_or_bridge or (_get_terrain_splat(px_s, pz_s, gh_s).r > 0.35)
 				SoundSynth.play_step(on_stone)
+				if move_mag > 0.72 and not on_stone:
+					_spawn_vfx_burst("dust", Vector3(px_s, gh_s + 0.06, pz_s), 2)
+		elif ride_mode == RideMode.SCOOTER and move_mag > 0.55:
+			_wake_acc += delta
+			if _wake_acc > 0.22:
+				_wake_acc = 0.0
+				var back := Vector3(-sin(player_root.rotation.y), 0.0, -cos(player_root.rotation.y)) * 0.72
+				_spawn_vfx_burst("dust", player_root.position + back + Vector3(0, 0.10, 0), 2)
 	else:
 		walk_phase = lerpf(walk_phase, 0.0, delta * 8.0)
 		_step_idx = 0
 		_oar_audio_acc = 0.55
 
+	# Smooth lean/bank on scooter curves!
+	var desired_bank := clampf(-yaw_diff * 0.34, -0.24, 0.24) if (ride_mode == RideMode.SCOOTER and moving) else 0.0
+	_turn_bank = lerpf(_turn_bank, desired_bank, clampf(delta * 7.5, 0.0, 1.0))
+	player_root.rotation.z = _turn_bank if ride_mode == RideMode.SCOOTER else lerpf(player_root.rotation.z, 0.0, clampf(delta * 8.0, 0.0, 1.0))
+
 	# Ground / dock / bridge / water surface snap
 	if ride_mode == RideMode.BOAT:
 		player_root.position.y = WATER_Y + sin(_anim_t * 2.5) * 0.045
-		boat_node.rotation.z = sin(_anim_t * 2.2) * 0.04
+		boat_node.rotation.z = sin(_anim_t * 2.2) * 0.045 + clampf(-yaw_diff * 0.14, -0.10, 0.10)
 	else:
 		var px := player_root.position.x
 		var pz := player_root.position.z
@@ -1988,34 +2242,213 @@ func _update_player_and_animation(delta: float) -> void:
 			ground = maxf(ground, sin(bt * PI) * 1.28)
 		player_root.position.y = ground + jump_y
 
-	# Articulated Animal Crossing limb animations!
-	if hero_arm_l and hero_arm_r and hero_leg_l and hero_leg_r:
-		if ride_mode == RideMode.SCOOTER:
-			hero_arm_l.rotation.x = -0.85
-			hero_arm_r.rotation.x = -0.85
-			hero_leg_l.rotation.x = -1.05
-			hero_leg_r.rotation.x = -1.05
-			if hero_torso:
-				hero_torso.position.y = 0.56 + sin(_anim_t * 18.0) * (0.015 if moving else 0.004)
-		elif ride_mode == RideMode.BOAT:
-			var row_a := sin(_anim_t * (5.5 if moving else 1.8)) * (0.45 if moving else 0.08)
-			hero_arm_l.rotation.x = -0.65 + row_a
-			hero_arm_r.rotation.x = -0.65 + row_a
-			hero_leg_l.rotation.x = -1.25
-			hero_leg_r.rotation.x = -1.25
-		else:
-			var sw := sin(walk_phase) * (0.68 if moving else 0.0)
-			hero_leg_l.rotation.x = sw
-			hero_leg_r.rotation.x = -sw
-			if action_timer > 0.0:
-				var act_sw := sin(action_timer * 14.0) * 0.95 - 0.75
-				hero_arm_r.rotation.x = act_sw
-				hero_arm_l.rotation.x = -sw * 0.4
+	# Expressive Full-Body Character Animation + Synced Articulated Rowboat Oars!
+	var sm := clampf(delta * 14.0, 0.0, 1.0)
+	var t_pos_y := 0.56
+	var t_rot := Vector3.ZERO
+	var h_rot := Vector3.ZERO
+	var al_rot := Vector3.ZERO
+	var ar_rot := Vector3.ZERO
+	var ll_rot := Vector3.ZERO
+	var lr_rot := Vector3.ZERO
+
+	if ride_mode == RideMode.SCOOTER:
+		al_rot = Vector3(-0.88, 0.0, -0.14)
+		ar_rot = Vector3(-0.88, 0.0,  0.14)
+		ll_rot = Vector3(-1.05, 0.0, 0.0)
+		lr_rot = Vector3(-1.05, 0.0, 0.0)
+		t_pos_y = 0.56 + sin(_anim_t * 18.0) * (0.014 if moving else 0.004)
+		t_rot = Vector3(0.14 if moving else 0.05, 0.0, _turn_bank * 0.55)
+		h_rot = Vector3(-0.06, clampf(yaw_diff * 0.35, -0.35, 0.35), 0.0)
+	elif ride_mode == RideMode.BOAT:
+		var row_freq := 5.2 if moving else 1.4
+		var row_amp := 1.0 if moving else 0.16
+		var row_ph := _anim_t * row_freq
+		var pull := sin(row_ph) * row_amp
+		var dip := cos(row_ph) * row_amp
+		t_pos_y = 0.54
+		t_rot = Vector3(-0.08 + pull * 0.24, 0.0, 0.0)
+		h_rot = Vector3(0.06 - pull * 0.10, sin(_anim_t * 0.8) * 0.12, 0.0)
+		al_rot = Vector3(-0.72 + pull * 0.48, 0.0, -0.22 - dip * 0.08)
+		ar_rot = Vector3(-0.72 + pull * 0.48, 0.0,  0.22 + dip * 0.08)
+		ll_rot = Vector3(-1.26, 0.0, 0.0)
+		lr_rot = Vector3(-1.26, 0.0, 0.0)
+		if boat_oar_l and boat_oar_r:
+			var sweep := sin(row_ph) * (0.44 if moving else 0.06)
+			var oar_dip := cos(row_ph) * (0.16 if moving else 0.02)
+			boat_oar_r.rotation.y = lerpf(boat_oar_r.rotation.y,  sweep, sm)
+			boat_oar_l.rotation.y = lerpf(boat_oar_l.rotation.y, -sweep, sm)
+			boat_oar_r.rotation.z = lerpf(boat_oar_r.rotation.z, -oar_dip, sm)
+			boat_oar_l.rotation.z = lerpf(boat_oar_l.rotation.z,  oar_dip, sm)
+	else:
+		# Reset moored oars gently when not rowing
+		if boat_oar_l and boat_oar_r:
+			boat_oar_l.rotation.y = lerpf(boat_oar_l.rotation.y, 0.0, clampf(delta * 4.0, 0.0, 1.0))
+			boat_oar_r.rotation.y = lerpf(boat_oar_r.rotation.y, 0.0, clampf(delta * 4.0, 0.0, 1.0))
+			boat_oar_l.rotation.z = lerpf(boat_oar_l.rotation.z, 0.0, clampf(delta * 4.0, 0.0, 1.0))
+			boat_oar_r.rotation.z = lerpf(boat_oar_r.rotation.z, 0.0, clampf(delta * 4.0, 0.0, 1.0))
+
+		if action_timer > 0.0:
+			var p := clampf(1.0 - (action_timer / maxf(action_dur, 0.01)), 0.0, 1.0)
+			var env := sin(p * PI)
+			_action_vfx_acc += delta
+			if action_kind == "hoe":
+				# Dramatic 2-handed raise overhead -> crisp strike into soil -> follow-through!
+				var strike := sin(p * PI * 2.0)
+				if p < 0.42:
+					var u := p / 0.42
+					t_pos_y = 0.56 + u * 0.03
+					t_rot = Vector3(-0.18 * u, -0.14 * u, 0.0)
+					ar_rot = Vector3(lerpf(-0.4, -2.25, u), 0.0, 0.14)
+					al_rot = Vector3(lerpf(-0.3, -1.85, u), 0.0, -0.14)
+					h_rot = Vector3(-0.12 * u, 0.0, 0.0)
+				else:
+					var u := clampf((p - 0.42) / 0.58, 0.0, 1.0)
+					var hit := sin(u * PI)
+					t_pos_y = 0.56 - hit * 0.10
+					t_rot = Vector3(0.42 * hit, 0.16 * hit, 0.0)
+					ar_rot = Vector3(lerpf(-2.25, -0.35, minf(1.0, u * 1.65)), 0.0, 0.10)
+					al_rot = Vector3(lerpf(-1.85, -0.45, minf(1.0, u * 1.65)), 0.0, -0.10)
+					h_rot = Vector3(0.24 * hit, 0.0, 0.0)
+				ll_rot = Vector3(-0.18 * env, 0.0, 0.0)
+				lr_rot = Vector3( 0.24 * env + strike * 0.05, 0.0, 0.0)
+			elif action_kind == "water":
+				# Gentle forward tilt while sweeping watering can side-to-side + streaming water droplets!
+				var sweep := sin(p * PI * 3.0)
+				t_pos_y = 0.56 - env * 0.05
+				t_rot = Vector3(0.26 * env, sweep * 0.18, 0.0)
+				ar_rot = Vector3(-1.05 * env, sweep * 0.34, 0.12 + sweep * 0.12)
+				al_rot = Vector3( 0.22 * env, 0.0, -0.20)
+				h_rot = Vector3(0.22 * env, sweep * 0.16, 0.0)
+				ll_rot = Vector3(-0.12 * env, 0.0, 0.0)
+				lr_rot = Vector3( 0.14 * env, 0.0, 0.0)
+				if _action_vfx_acc >= 0.14 and p > 0.12 and p < 0.88:
+					_action_vfx_acc = 0.0
+					var spout_p := player_root.position + Vector3(sin(hero_model.rotation.y) * 0.72, 0.78, cos(hero_model.rotation.y) * 0.72)
+					_spawn_vfx_burst("water", spout_p.lerp(action_pos + Vector3(0, 0.35, 0), 0.45), 3)
+			elif action_kind == "seed":
+				# Left arm cradles seed pouch, right arm scatters golden seeds in wide arcs!
+				var sc_sw := sin(p * PI * 4.0)
+				t_pos_y = 0.56 - env * 0.04
+				t_rot = Vector3(0.18 * env, sc_sw * 0.16, 0.0)
+				al_rot = Vector3(-0.68 * env, 0.25, -0.10)
+				ar_rot = Vector3(-0.85 * env + sc_sw * 0.22, sc_sw * 0.45, 0.24)
+				h_rot = Vector3(0.20 * env, sc_sw * 0.14, 0.0)
+				if _action_vfx_acc >= 0.18 and p < 0.85:
+					_action_vfx_acc = 0.0
+					_spawn_vfx_burst("seed", action_pos + Vector3(0, 0.42, 0), 3)
+			elif action_kind == "harvest":
+				# Expressive crouch-down scoop -> joyful stand-up lift!
+				var sq := sin(clampf(p * 1.45, 0.0, 1.0) * PI)
+				var lift := sin(clampf((p - 0.52) / 0.48, 0.0, 1.0) * PI)
+				t_pos_y = 0.56 - sq * 0.20 + lift * 0.04
+				t_rot = Vector3(sq * 0.46 - lift * 0.08, 0.0, 0.0)
+				ll_rot = Vector3(-sq * 0.58, 0.0, 0.0)
+				lr_rot = Vector3(-sq * 0.52, 0.0, 0.0)
+				al_rot = Vector3(-sq * 0.85 - lift * 1.25, 0.0, -0.14 - lift * 0.16)
+				ar_rot = Vector3(-sq * 0.90 - lift * 1.30, 0.0,  0.14 + lift * 0.16)
+				h_rot = Vector3(sq * 0.24 - lift * 0.16, 0.0, 0.0)
+			elif action_kind == "pet_cat":
+				# Affectionate kneel-squat + gentle side-to-side head stroking + periodic pink hearts!
+				var stroke := sin(p * PI * 5.0)
+				t_pos_y = 0.56 - env * 0.23
+				t_rot = Vector3(0.46 * env, 0.0, stroke * 0.04)
+				ll_rot = Vector3(-0.62 * env, 0.0, 0.0)
+				lr_rot = Vector3(-0.56 * env, 0.0, 0.0)
+				al_rot = Vector3(-0.35 * env, 0.0, -0.16)
+				ar_rot = Vector3(-0.98 * env + stroke * 0.14, stroke * 0.32, 0.10)
+				h_rot = Vector3(0.28 * env, stroke * 0.08, stroke * 0.08)
+				if _action_vfx_acc >= 0.28 and p > 0.15 and p < 0.85:
+					_action_vfx_acc = 0.0
+					_spawn_vfx_burst("heart", cat_node.position + Vector3(0, 0.56, 0), 2)
+			elif action_kind == "eat":
+				# Cheerful rhythmic tasting & happy head nods!
+				var bite := sin(p * PI * 4.0)
+				t_pos_y = 0.56 + absf(bite) * 0.03
+				t_rot = Vector3(0.06 * env, 0.0, bite * 0.05)
+				ar_rot = Vector3(-1.35 * env + bite * 0.28, -0.25 * env, 0.12)
+				al_rot = Vector3(-0.35 * env, 0.0, -0.10)
+				h_rot = Vector3(0.14 * absf(bite), 0.0, bite * 0.10)
+			elif action_kind == "cook":
+				# Lively wood-stove wok stir-fry motion + warm savory steam bursts!
+				var stir := sin(p * PI * 6.0)
+				var stir2 := cos(p * PI * 6.0)
+				t_pos_y = 0.56 + absf(stir) * 0.025
+				t_rot = Vector3(0.20 * env, stir * 0.14, stir2 * 0.05)
+				ar_rot = Vector3(-1.05 * env + stir * 0.26, stir2 * 0.34, 0.18)
+				al_rot = Vector3(-0.72 * env, 0.18, -0.16)
+				h_rot = Vector3(0.18 * env, stir * 0.10, 0.0)
+				if _action_vfx_acc >= 0.22:
+					_action_vfx_acc = 0.0
+					_spawn_steam_puff(Vector3(3.08, 1.50, -5.94), 1.05, Color(0.99, 0.96, 0.88, 0.44))
+			elif action_kind == "fish":
+				# Crisp wind-up over shoulder -> energetic whipping forward cast!
+				if p < 0.36:
+					var u := p / 0.36
+					t_rot = Vector3(-0.22 * u, 0.24 * u, 0.0)
+					ar_rot = Vector3(lerpf(-0.5, -2.55, u), 0.0, 0.22)
+					al_rot = Vector3(-0.45 * u, 0.0, -0.18)
+					h_rot = Vector3(-0.14 * u, 0.0, 0.0)
+				else:
+					var u := clampf((p - 0.36) / 0.64, 0.0, 1.0)
+					var whip := sin(u * PI)
+					t_rot = Vector3(0.28 * whip, -0.18 * whip, 0.0)
+					ar_rot = Vector3(lerpf(-2.55, -0.78, minf(1.0, u * 1.9)), 0.0, 0.12)
+					al_rot = Vector3(0.25 * whip, 0.0, -0.22)
+					h_rot = Vector3(0.12 * whip, 0.0, 0.0)
 			else:
-				hero_arm_l.rotation.x = -sw * 0.85
-				hero_arm_r.rotation.x = sw * 0.85
-			if hero_torso:
-				hero_torso.position.y = 0.56 + absf(sin(walk_phase)) * (0.045 if moving else 0.0)
+				# "talk": warm friendly greeting wave & happy nod!
+				var wv := sin(p * PI * 5.0)
+				t_pos_y = 0.56 + absf(wv) * 0.02
+				t_rot = Vector3(0.05 * env, 0.0, -0.06 * env)
+				ar_rot = Vector3(-2.30 * env, 0.0, 0.38 * env + wv * 0.34)
+				al_rot = Vector3(-0.12 * env, 0.0, -0.12)
+				h_rot = Vector3(0.08 * sin(p * PI * 2.0), 0.0, 0.10 * env)
+		elif jump_y > 0.04:
+			# Joyful mid-air hop pose!
+			t_pos_y = 0.58
+			t_rot = Vector3(-0.10, 0.0, 0.0)
+			h_rot = Vector3(-0.14, 0.0, 0.0)
+			al_rot = Vector3(-1.35, 0.0, -0.35)
+			ar_rot = Vector3(-1.35, 0.0,  0.35)
+			ll_rot = Vector3(-0.55, 0.0, 0.0)
+			lr_rot = Vector3( 0.42, 0.0, 0.0)
+		elif moving:
+			# Snappy expressive run/walk with knee bounce, hip sway, counter-twist & forward lean!
+			var sw := sin(walk_phase) * clampf(0.55 + move_mag * 0.28, 0.45, 0.85)
+			var bounce := absf(sin(walk_phase))
+			t_pos_y = 0.56 + bounce * 0.055 * move_mag
+			t_rot = Vector3(0.11 * move_mag, -sw * 0.16, sw * 0.075)
+			h_rot = Vector3(-0.04 * move_mag + bounce * 0.05, sw * 0.06, -sw * 0.04)
+			ll_rot = Vector3( sw, 0.0, 0.0)
+			lr_rot = Vector3(-sw, 0.0, 0.0)
+			al_rot = Vector3(-sw * 0.92, 0.0, -0.10)
+			ar_rot = Vector3( sw * 0.92, 0.0,  0.10)
+		else:
+			# Living breathing Idle + curious head turns toward White Cat or nearby NPCs!
+			var br := sin(_anim_t * 2.2)
+			t_pos_y = 0.56 + br * 0.012
+			t_rot = Vector3(br * 0.022, sin(_anim_t * 0.65) * 0.04, 0.0)
+			al_rot = Vector3(br * 0.04, 0.0, -0.07 - br * 0.025)
+			ar_rot = Vector3(-br * 0.04, 0.0,  0.07 + br * 0.025)
+			var look_yaw := sin(_anim_t * 0.55) * 0.24
+			var look_pitch := sin(_anim_t * 0.9) * 0.05
+			if cat_node and cat_node.position.distance_to(player_root.position) < 3.6:
+				var dc := cat_node.position - player_root.position
+				look_yaw = clampf(angle_difference(hero_model.rotation.y, atan2(dc.x, dc.z)), -0.65, 0.65)
+				look_pitch = 0.22
+			h_rot = Vector3(look_pitch, look_yaw, sin(_anim_t * 0.7) * 0.05)
+
+	if hero_torso:
+		hero_torso.position.y = lerpf(hero_torso.position.y, t_pos_y, sm)
+		hero_torso.rotation = hero_torso.rotation.lerp(t_rot, sm)
+	if hero_head:
+		hero_head.rotation = hero_head.rotation.lerp(h_rot, sm)
+	if hero_arm_l and hero_arm_r and hero_leg_l and hero_leg_r:
+		hero_arm_l.rotation = hero_arm_l.rotation.lerp(al_rot, sm)
+		hero_arm_r.rotation = hero_arm_r.rotation.lerp(ar_rot, sm)
+		hero_leg_l.rotation = hero_leg_l.rotation.lerp(ll_rot, sm)
+		hero_leg_r.rotation = hero_leg_r.rotation.lerp(lr_rot, sm)
 
 func _update_plots(delta: float) -> void:
 	for i in range(8):
@@ -2038,17 +2471,26 @@ func _update_plots(delta: float) -> void:
 		if String(vis["rendered_crop"]) != cid:
 			_rebuild_plot_crop_meshes(i, cid)
 
+		if plot_bounce[i] > 0.0:
+			plot_bounce[i] = maxf(0.0, plot_bounce[i] - delta * 2.2)
+
 		var holder: Node3D = vis["holder"]
 		var badge: Node3D = vis["badge"]
 		if cid != "":
 			var prog := float(st["progress"])
 			var sc := lerpf(0.32, 1.06, prog)
-			holder.scale = Vector3(sc, sc, sc)
+			var b_phase := plot_bounce[i]
+			var spring := sin(b_phase * PI * 3.0) * b_phase * 0.22
+			holder.scale = Vector3(sc * (1.0 - spring * 0.45), sc * (1.0 + spring), sc * (1.0 - spring * 0.45))
+			# Gentle summer breeze swaying the sculpted botanical leaves!
+			holder.rotation.z = sin(_anim_t * 2.1 + float(i) * 0.9) * (0.045 * prog)
+			holder.rotation.x = cos(_anim_t * 1.7 + float(i) * 1.3) * (0.030 * prog)
 			badge.visible = prog >= 1.0
 			badge.position.y = 0.88 + sin(_anim_t * 3.6 + float(i)) * 0.10
 			var pulse := 0.85 + sin(_anim_t * 5.0 + float(i)) * 0.22
 			badge.scale = Vector3(pulse, pulse, pulse)
 		else:
+			holder.rotation = Vector3.ZERO
 			badge.visible = false
 
 func _update_animals(delta: float) -> void:
@@ -2064,12 +2506,18 @@ func _update_animals(delta: float) -> void:
 		duck_eggs_ready = mini(5, duck_eggs_ready + 1)
 	duck_egg_node.visible = duck_eggs_ready > 0
 
-	# White Cat 小白
-	if cat_tail:
-		cat_tail.rotation.z = sin(_anim_t * (9.0 if cat_happy > 0.0 else 3.2)) * 0.28
+	var sm := clampf(delta * 10.0, 0.0, 1.0)
+
+	# 1. Fully Articulated White Cat 小白 (4-Leg Diagonal Trot + Sitting/Grooming Idle + Joyful Pet Hop!)
+	var cat_moving := false
 	if cat_happy > 0.0:
 		cat_happy = maxf(0.0, cat_happy - delta)
-		cat_node.position.y = absf(sin(_anim_t * 10.0)) * 0.26
+		var hop := absf(sin(_anim_t * 11.0))
+		cat_node.position.y = get_terrain_height(cat_node.position.x, cat_node.position.z) + hop * 0.24
+		var d_hero := player_root.position - cat_node.position
+		d_hero.y = 0.0
+		if d_hero.length() > 0.1:
+			cat_node.rotation.y = lerp_angle(cat_node.rotation.y, atan2(d_hero.x, d_hero.z), delta * 8.0)
 	else:
 		cat_node.position.y = get_terrain_height(cat_node.position.x, cat_node.position.z)
 		if cat_pause > 0.0:
@@ -2081,33 +2529,145 @@ func _update_animals(delta: float) -> void:
 				cat_pause = randf_range(3.5, 7.0)
 				cat_target = Vector3(randf_range(-2.6, 3.8), 0.0, randf_range(2.6, 8.2))
 			else:
+				cat_moving = true
 				var dir := diff.normalized()
 				cat_node.position += dir * 1.15 * delta
 				cat_node.rotation.y = lerp_angle(cat_node.rotation.y, atan2(dir.x, dir.z), delta * 6.0)
+				cat_walk_phase += delta * 13.5
 
-	# Courtyard Chickens
+	if cat_tail:
+		cat_tail.rotation.z = sin(_anim_t * (12.0 if cat_happy > 0.0 else (5.5 if cat_moving else 2.6))) * (0.42 if cat_happy > 0.0 else 0.26)
+		cat_tail.rotation.x = lerpf(cat_tail.rotation.x, -0.22 if cat_happy > 0.0 else 0.0, sm)
+	if cat_body:
+		if cat_happy > 0.0:
+			cat_body.position.y = lerpf(cat_body.position.y, 0.24, sm)
+			cat_body.rotation = cat_body.rotation.lerp(Vector3(-0.18, 0.0, sin(_anim_t * 11.0) * 0.14), sm)
+		elif cat_moving:
+			cat_body.position.y = lerpf(cat_body.position.y, 0.22 + absf(sin(cat_walk_phase)) * 0.032, sm)
+			cat_body.rotation = cat_body.rotation.lerp(Vector3(0.05, 0.0, sin(cat_walk_phase) * 0.07), sm)
+		else:
+			# Cozy sitting posture when resting on warm flagstones!
+			cat_body.position.y = lerpf(cat_body.position.y, 0.195 + sin(_anim_t * 2.4) * 0.006, sm)
+			cat_body.rotation = cat_body.rotation.lerp(Vector3(-0.26, 0.0, 0.0), sm)
+	if cat_head:
+		var hero_d := cat_node.position.distance_to(player_root.position)
+		if cat_happy > 0.0:
+			cat_head.rotation = cat_head.rotation.lerp(Vector3(-0.28, 0.0, sin(_anim_t * 9.0) * 0.26), sm)
+		elif (not cat_moving) and hero_d < 4.4:
+			var dh := player_root.position - cat_node.position
+			var rel_y := clampf(angle_difference(cat_node.rotation.y, atan2(dh.x, dh.z)), -0.75, 0.75)
+			cat_head.rotation = cat_head.rotation.lerp(Vector3(-0.26, rel_y, sin(_anim_t * 1.8) * 0.08), sm)
+		else:
+			var look_y := sin(_anim_t * 0.9) * (0.14 if cat_moving else 0.36)
+			var look_x := (0.18 if cat_moving else 0.22 + sin(_anim_t * 1.6) * 0.08)
+			cat_head.rotation = cat_head.rotation.lerp(Vector3(look_x if not cat_moving else 0.02, look_y, 0.0), sm)
+	if cat_leg_fl and cat_leg_fr and cat_leg_bl and cat_leg_br:
+		if cat_happy > 0.0:
+			var kick := sin(_anim_t * 12.0) * 0.45
+			cat_leg_fl.rotation.x = lerpf(cat_leg_fl.rotation.x, -0.55 + kick, sm)
+			cat_leg_fr.rotation.x = lerpf(cat_leg_fr.rotation.x, -0.55 - kick, sm)
+			cat_leg_bl.rotation.x = lerpf(cat_leg_bl.rotation.x,  0.35 - kick, sm)
+			cat_leg_br.rotation.x = lerpf(cat_leg_br.rotation.x,  0.35 + kick, sm)
+		elif cat_moving:
+			var stride := sin(cat_walk_phase) * 0.58
+			cat_leg_fl.rotation.x =  stride
+			cat_leg_br.rotation.x =  stride
+			cat_leg_fr.rotation.x = -stride
+			cat_leg_bl.rotation.x = -stride
+		else:
+			# Front paws planted cleanly, back legs tucked softly while sitting!
+			cat_leg_fl.rotation.x = lerpf(cat_leg_fl.rotation.x,  0.22, sm)
+			cat_leg_fr.rotation.x = lerpf(cat_leg_fr.rotation.x,  0.22, sm)
+			cat_leg_bl.rotation.x = lerpf(cat_leg_bl.rotation.x, -0.55, sm)
+			cat_leg_br.rotation.x = lerpf(cat_leg_br.rotation.x, -0.55, sm)
+
+	# 2. Articulated Courtyard Rooster & Hens (2-Leg Strut, Poultry Head-Bob, Ground Pecking & Wing Flutter!)
 	for ch in chickens:
 		var n: Node3D = ch["node"]
+		var hp: Node3D = ch.get("head", null)
+		var wl: Node3D = ch.get("wing_l", null)
+		var wr: Node3D = ch.get("wing_r", null)
+		var ll: Node3D = ch.get("leg_l", null)
+		var lr: Node3D = ch.get("leg_r", null)
+		var ph := float(ch["phase"])
+
+		ch["next_flutter"] = float(ch["next_flutter"]) - delta
+		if float(ch["next_flutter"]) <= 0.0:
+			ch["flutter"] = randf_range(0.55, 0.90)
+			ch["next_flutter"] = randf_range(5.5, 11.5)
+		if float(ch["flutter"]) > 0.0:
+			ch["flutter"] = maxf(0.0, float(ch["flutter"]) - delta)
+
 		var p: float = ch["pause"]
+		var walking := false
 		if p > 0.0:
 			ch["pause"] = p - delta
-			n.rotation.x = maxf(0.0, sin(_anim_t * 8.5 + float(ch["phase"]))) * 0.35
+			n.rotation.z = lerpf(n.rotation.z, 0.0, sm)
+			# Crisp double-tap ground pecking using HeadPivot!
+			var peck_wave := maxf(0.0, sin(_anim_t * 7.8 + ph))
+			var peck_burst := 1.0 if sin(_anim_t * 1.4 + ph) > -0.15 else 0.0
+			var peck_a := pow(peck_wave, 2.0) * 0.92 * peck_burst
+			if hp:
+				hp.rotation.x = lerpf(hp.rotation.x, peck_a, clampf(delta * 18.0, 0.0, 1.0))
+				hp.rotation.y = lerpf(hp.rotation.y, sin(_anim_t * 1.8 + ph) * 0.25 * (1.0 - peck_burst), sm)
+			if ll and lr:
+				ll.rotation.x = lerpf(ll.rotation.x, 0.0, sm)
+				lr.rotation.x = lerpf(lr.rotation.x, 0.0, sm)
 		else:
-			n.rotation.x = 0.0
 			var diff: Vector3 = ch["target"] - n.position
 			diff.y = 0.0
 			if diff.length() < 0.30:
-				ch["pause"] = randf_range(1.6, 4.2)
+				ch["pause"] = randf_range(1.8, 4.4)
 				ch["target"] = Vector3(randf_range(-4.5, 3.6), 0.0, randf_range(-1.5, 8.2))
 			else:
+				walking = true
 				var dir := diff.normalized()
 				n.position += dir * 1.25 * delta
-				n.position.y = get_terrain_height(n.position.x, n.position.z) + absf(sin(_anim_t * 11.0 + float(ch["phase"]))) * 0.06
+				var step_ph := _anim_t * 12.5 + ph
+				n.position.y = get_terrain_height(n.position.x, n.position.z) + absf(sin(step_ph)) * 0.045
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.z), delta * 7.0)
+				n.rotation.z = sin(step_ph) * 0.08
+				if ll and lr:
+					var ls := sin(step_ph) * 0.62
+					ll.rotation.x =  ls
+					lr.rotation.x = -ls
+				if hp:
+					# Classic crisp poultry walking head-bob!
+					hp.rotation.x = sin(step_ph * 2.0) * 0.24 + 0.08
+					hp.rotation.y = lerpf(hp.rotation.y, 0.0, sm)
+		if wl and wr:
+			var fl := float(ch["flutter"])
+			if fl > 0.0:
+				var flap := (sin(_anim_t * 32.0 + ph) * 0.5 + 0.5) * 0.85
+				wl.rotation.z = -flap
+				wr.rotation.z =  flap
+			else:
+				var idle_w := (0.08 if walking else 0.02) + sin(_anim_t * 3.0 + ph) * 0.02
+				wl.rotation.z = lerpf(wl.rotation.z, -idle_w, sm)
+				wr.rotation.z = lerpf(wr.rotation.z,  idle_w, sm)
 
-	# Pond White Geese & Mallard Ducks
+	# 3. Articulated Pond White Geese & Mallard Ducks (Water Dabbling, Wing Shakes & Trailing Wake Rings!)
 	for wf in waterfowl:
 		var n: Node3D = wf["node"]
+		var hp: Node3D = wf.get("head", null)
+		var wl: Node3D = wf.get("wing_l", null)
+		var wr: Node3D = wf.get("wing_r", null)
+		var ph := float(wf["phase"])
+
+		wf["next_dabble"] = float(wf["next_dabble"]) - delta
+		if float(wf["next_dabble"]) <= 0.0:
+			wf["dabble"] = randf_range(0.85, 1.35)
+			wf["next_dabble"] = randf_range(4.5, 9.5)
+			_spawn_wake_ring(n.position)
+		if float(wf["dabble"]) > 0.0:
+			wf["dabble"] = maxf(0.0, float(wf["dabble"]) - delta)
+
+		wf["wake_cd"] = float(wf["wake_cd"]) - delta
+		if float(wf["wake_cd"]) <= 0.0:
+			wf["wake_cd"] = randf_range(2.2, 3.8)
+			if wake_rings.size() < 16:
+				_spawn_wake_ring(n.position)
+
 		var diff: Vector3 = wf["target"] - n.position
 		diff.y = 0.0
 		if diff.length() < 0.55:
@@ -2116,9 +2676,25 @@ func _update_animals(delta: float) -> void:
 			wf["target"] = Vector3(nx, WATER_Y, nz)
 		else:
 			var dir := diff.normalized()
-			n.position += dir * float(wf["speed"]) * delta
-			n.position.y = WATER_Y + sin(_anim_t * 3.0 + float(wf["phase"])) * 0.035
+			var swim_mult := 0.35 if float(wf["dabble"]) > 0.0 else 1.0
+			n.position += dir * float(wf["speed"]) * swim_mult * delta
+			n.position.y = WATER_Y + sin(_anim_t * 3.0 + ph) * 0.035
 			n.rotation.y = lerp_angle(n.rotation.y, atan2(dir.x, dir.z), delta * 4.5)
+			n.rotation.z = sin(_anim_t * 2.4 + ph) * 0.045
+
+		var dab := float(wf["dabble"])
+		if hp:
+			if dab > 0.0:
+				var dip_a := sin(dab * 6.0) * 0.32 + 0.62
+				hp.rotation.x = lerpf(hp.rotation.x, dip_a, sm)
+				hp.rotation.y = lerpf(hp.rotation.y, sin(_anim_t * 5.0 + ph) * 0.16, sm)
+			else:
+				hp.rotation.x = lerpf(hp.rotation.x, sin(_anim_t * 2.2 + ph) * 0.08, sm)
+				hp.rotation.y = lerpf(hp.rotation.y, sin(_anim_t * 1.1 + ph) * 0.24, sm)
+		if wl and wr:
+			var shake := (sin(_anim_t * 24.0 + ph) * 0.5 + 0.5) * 0.45 if (dab > 0.0 and dab < 0.32) else 0.0
+			wl.rotation.z = lerpf(wl.rotation.z, -shake, sm)
+			wr.rotation.z = lerpf(wr.rotation.z,  shake, sm)
 
 	if ride_mode != RideMode.BOAT:
 		boat_node.position.y = WATER_Y + sin(_anim_t * 2.2) * 0.04
@@ -2127,11 +2703,71 @@ func _update_animals(delta: float) -> void:
 	for idx in range(laundry_items.size()):
 		laundry_items[idx].rotation.x = sin(_anim_t * 2.3 + float(idx) * 0.7) * 0.16 + 0.08
 
-	for nd in npcs:
+	# 4. Expressive Living NPCs (Chest Breathing, Warm Greeting Waves & Painter Lin Actively Painting Canvas!)
+	for idx in range(npcs.size()):
+		var nd: Dictionary = npcs[idx]
 		var nn: Node3D = nd["node"]
-		if nn.position.distance_to(player_root.position) < 6.0:
+		var nt: Node3D = nd.get("torso", null)
+		var nh: Node3D = nd.get("head", null)
+		var nal: Node3D = nd.get("arm_l", null)
+		var nar: Node3D = nd.get("arm_r", null)
+		var nid := String(nd["id"])
+		var d_pl := nn.position.distance_to(player_root.position)
+		var near := d_pl < 5.2
+
+		if near:
 			var d := player_root.position - nn.position
-			nn.rotation.y = lerp_angle(nn.rotation.y, atan2(d.x, d.z), delta * 3.5)
+			nn.rotation.y = lerp_angle(nn.rotation.y, atan2(d.x, d.z), delta * 3.8)
+		else:
+			nn.rotation.y = lerp_angle(nn.rotation.y, float(nd.get("base_rot", 0.0)), delta * 2.0)
+
+		var nph := float(idx) * 2.1
+		if nt:
+			nt.position.y = 0.56 + sin(_anim_t * 2.0 + nph) * 0.012
+			nt.rotation.z = sin(_anim_t * 1.1 + nph) * 0.025
+		if nh:
+			var nod := sin(_anim_t * 3.4 + nph) * 0.08 if near else sin(_anim_t * 0.8 + nph) * 0.06
+			var tilt := sin(_anim_t * 1.6 + nph) * 0.08
+			nh.rotation = nh.rotation.lerp(Vector3(nod, 0.0 if near else sin(_anim_t * 0.5 + nph) * 0.22, tilt), sm)
+		if nal:
+			nal.rotation = nal.rotation.lerp(Vector3(-0.35 if nid == "painter_lin" else sin(_anim_t * 1.8 + nph) * 0.06, 0.0, -0.08), sm)
+		if nar:
+			if near:
+				# Friendly greeting wave when Hero walks up!
+				var wv := sin(_anim_t * 6.5 + nph) * 0.30
+				nar.rotation = nar.rotation.lerp(Vector3(-2.15, 0.0, 0.38 + wv), sm)
+			elif nid == "painter_lin":
+				# Painter Lin actively lifts his brush and strokes across his wooden canvas easel!
+				var stroke_x := -1.18 + sin(_anim_t * 3.8) * 0.22
+				var stroke_y := cos(_anim_t * 2.5) * 0.32
+				nar.rotation = nar.rotation.lerp(Vector3(stroke_x, stroke_y, 0.14), sm)
+			else:
+				nar.rotation = nar.rotation.lerp(Vector3(sin(_anim_t * 1.8 + nph) * 0.06, 0.0, 0.08), sm)
+
+func _spawn_steam_puff(pos: Vector3, scale_mul: float, col: Color) -> void:
+	if not vfx_root or steam_puffs.size() >= 26:
+		return
+	var sm := SphereMesh.new()
+	sm.radius = 0.055 * scale_mul
+	sm.height = 0.16 * scale_mul
+	sm.radial_segments = 8
+	sm.rings = 5
+	var mi := MeshInstance3D.new()
+	mi.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = pos + Vector3(randf_range(-0.06, 0.06), 0.0, randf_range(-0.06, 0.06))
+	vfx_root.add_child(mi)
+	steam_puffs.append({
+		"node": mi, "mat": m, "base_a": col.a,
+		"age": 0.0, "life": randf_range(1.9, 2.7),
+		"vx": randf_range(0.06, 0.18), "vy": randf_range(0.32, 0.52) * scale_mul,
+		"vz": randf_range(-0.06, 0.08), "phase": randf() * TAU
+	})
 
 func _update_particles(delta: float) -> void:
 	# Tap-to-walk glowing ripple ring animation
@@ -2146,6 +2782,64 @@ func _update_particles(delta: float) -> void:
 			tap_marker.scale = Vector3(sc, 1.0, sc)
 			if fade <= 0.02:
 				tap_marker.visible = false
+
+	# Expressive 3D Action VFX Particles (Water Droplets, Soil Clods, Pink Hearts, Seeds, Leaves, Dust!)
+	for i in range(vfx_particles.size() - 1, -1, -1):
+		var vp: Dictionary = vfx_particles[i]
+		var age := float(vp["age"]) + delta
+		var life := float(vp["life"])
+		vp["age"] = age
+		var mi: MeshInstance3D = vp["node"]
+		var m: StandardMaterial3D = vp["mat"]
+		if age >= life:
+			mi.queue_free()
+			vfx_particles.remove_at(i)
+			continue
+		var vel: Vector3 = vp["vel"]
+		vel.y -= float(vp["grav"]) * delta
+		vp["vel"] = vel
+		mi.position += vel * delta
+		var t := age / life
+		if String(vp["kind"]) == "heart":
+			mi.position.x += sin(age * 8.0) * 0.25 * delta
+			var hs := (1.0 + t * 0.45) * (1.0 - t * 0.35)
+			mi.scale = Vector3(hs, hs, hs)
+		else:
+			var sc := clampf(1.0 - t * 0.72, 0.15, 1.2)
+			mi.scale = Vector3(sc, sc, sc)
+		m.albedo_color.a = clampf(1.0 - t, 0.0, 1.0)
+
+	# Rising Savory Steam over Hot Stone-Table Dishes + Wood-Fired Wok & Chimney Smoke!
+	_steam_acc += delta
+	if _steam_acc >= 0.48:
+		_steam_acc = 0.0
+		# Soft wispy savory steam over hot stone-table dishes!
+		if GameState.table_dishes.size() > 0:
+			var ox := randf_range(-0.34, 0.34)
+			var oz := randf_range(-0.32, 0.32)
+			_spawn_steam_puff(STONE_TABLE_POS + Vector3(ox, 1.04, oz), 0.65, Color(1.0, 0.98, 0.94, 0.16))
+		# Simmering cast-iron wok steam + cozy chimney woodsmoke!
+		_spawn_steam_puff(Vector3(3.08, 1.50, -5.94), 0.85, Color(0.99, 0.96, 0.90, 0.20))
+		_spawn_steam_puff(Vector3(3.64, 3.55, -6.28), 1.40, Color(0.94, 0.93, 0.90, 0.22))
+
+	for i in range(steam_puffs.size() - 1, -1, -1):
+		var sp: Dictionary = steam_puffs[i]
+		var age := float(sp["age"]) + delta
+		var life := float(sp["life"])
+		sp["age"] = age
+		var mi: MeshInstance3D = sp["node"]
+		var m: StandardMaterial3D = sp["mat"]
+		if age >= life:
+			mi.queue_free()
+			steam_puffs.remove_at(i)
+			continue
+		var t := age / life
+		mi.position.x += (float(sp["vx"]) + sin(age * 2.6 + float(sp["phase"])) * 0.12) * delta
+		mi.position.y += float(sp["vy"]) * delta
+		mi.position.z += float(sp["vz"]) * delta
+		var sc := 0.60 + t * 1.45
+		mi.scale = Vector3(sc * 0.85, sc * 1.25, sc * 0.85)
+		m.albedo_color.a = float(sp["base_a"]) * sin(t * PI)
 
 	# Boat wake rings expand & fade
 	for i in range(wake_rings.size() - 1, -1, -1):
