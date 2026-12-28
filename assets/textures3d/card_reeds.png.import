@@ -15,10 +15,10 @@ dest_files=["res://.godot/imported/card_reeds.png-2b9b5862a230d4c1a1e4df1608725b
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/high_quality_mode=0
-compress/lossy_quality=0.7
+compress/lossy_quality=0.84
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

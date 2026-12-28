@@ -65,7 +65,7 @@ jobs:
           # Verify real arm64 Mach-O executable and embedded .pck exist inside .app
           file build/Payload/SummerCourtyard3D.app/SummerCourtyard3D
           ls -lh build/Payload/SummerCourtyard3D.app/SummerCourtyard3D.pck
-          (cd build && zip -qr SummerCourtyard3D-unsigned.ipa Payload)
+          (cd build && zip -9qr SummerCourtyard3D-unsigned.ipa Payload)
           ls -lh build/SummerCourtyard3D-unsigned.ipa
 
       - name: Upload Unsigned IPA Artifact
