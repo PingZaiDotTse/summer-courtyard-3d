@@ -2,6 +2,8 @@ class_name ActionMinigames
 extends Control
 
 signal minigame_closed(refresh_table: bool)
+signal fishing_live_update(phase: String, reeling: bool, fish_id: String)
+signal cooking_live_update(event_kind: String, dish_id: String)
 
 var _panel: PanelContainer
 var _content: VBoxContainer
@@ -18,6 +20,7 @@ var _bar_vel: float = 0.0
 var _bar_size: float = 0.28
 var _catch_prog: float = 0.32
 var _reel_held: bool = false
+var _last_reel_sent: bool = false
 var _from_boat: bool = false
 var _fish_status_lbl: Label
 var _fish_draw_box: Control
@@ -37,28 +40,41 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
+	# Soft translucent veil so the live 3D hero fishing/cooking remains crystal clear above!
 	var dimmer := ColorRect.new()
-	dimmer.color = Color(0.08, 0.06, 0.04, 0.55)
+	dimmer.color = Color(0.08, 0.06, 0.04, 0.16)
 	dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dimmer)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	var dock := MarginContainer.new()
+	dock.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dock.add_theme_constant_override("margin_left", 16)
+	dock.add_theme_constant_override("margin_right", 16)
+	dock.add_theme_constant_override("margin_top", 24)
+	dock.add_theme_constant_override("margin_bottom", 22)
+	add_child(dock)
+
+	var vb_align := VBoxContainer.new()
+	vb_align.alignment = BoxContainer.ALIGNMENT_END
+	dock.add_child(vb_align)
+
+	var hb_center := HBoxContainer.new()
+	hb_center.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb_align.add_child(hb_center)
 
 	_panel = PanelContainer.new()
-	_panel.custom_minimum_size = Vector2(440.0, 340.0)
+	_panel.custom_minimum_size = Vector2(390.0, 238.0)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.99, 0.97, 0.91, 0.97)
-	sb.border_color = Color(0.56, 0.40, 0.24, 0.85)
+	sb.bg_color = Color(0.99, 0.97, 0.91, 0.95)
+	sb.border_color = Color(0.56, 0.40, 0.24, 0.88)
 	sb.set_border_width_all(3)
 	sb.set_corner_radius_all(22)
-	sb.set_content_margin_all(20)
+	sb.set_content_margin_all(16)
 	_panel.add_theme_stylebox_override("panel", sb)
-	center.add_child(_panel)
+	hb_center.add_child(_panel)
 
 	_content = VBoxContainer.new()
-	_content.add_theme_constant_override("separation", 12)
+	_content.add_theme_constant_override("separation", 9)
 	_panel.add_child(_content)
 
 func _clear_content() -> void:
@@ -93,14 +109,16 @@ func open_fishing(from_boat: bool) -> void:
 	_mode = "fishing"
 	_from_boat = from_boat
 	_fish_phase = "wait"
-	_fish_wait_timer = randf_range(1.2, 2.5)
+	_fish_wait_timer = randf_range(1.2, 2.4)
 	_fish_pos = 0.45
 	_fish_target = 0.65
 	_bar_pos = 0.36
 	_bar_vel = 0.0
 	_catch_prog = 0.34
 	_reel_held = false
+	_last_reel_sent = false
 	visible = true
+	fishing_live_update.emit("wait", false, "")
 
 	var title := Label.new()
 	title.text = "荷塘泛舟垂钓" if from_boat else "木栈道甩竿钓鱼"
@@ -207,6 +225,7 @@ func _start_wok_minigame(recipe: Dictionary) -> void:
 	_cook_hits = 0
 	_cook_misses = 0
 	SoundSynth.play_sizzle()
+	cooking_live_update.emit("start", String(recipe["id"]))
 
 	var title := Label.new()
 	title.text = "正在生火烹饪「%s」" % String(recipe["name"])
@@ -223,13 +242,13 @@ func _start_wok_minigame(recipe: Dictionary) -> void:
 	_content.add_child(_cook_status_lbl)
 
 	_cook_draw_box = Control.new()
-	_cook_draw_box.custom_minimum_size = Vector2(380.0, 96.0)
+	_cook_draw_box.custom_minimum_size = Vector2(360.0, 88.0)
 	_cook_draw_box.draw.connect(_draw_wok_bar)
 	_content.add_child(_cook_draw_box)
 
 	var toss_btn := Button.new()
 	toss_btn.text = "颠勺翻炒！"
-	toss_btn.custom_minimum_size = Vector2(240.0, 58.0)
+	toss_btn.custom_minimum_size = Vector2(240.0, 56.0)
 	toss_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_style_btn(toss_btn, Color(0.86, 0.42, 0.16), Color(1.0, 0.98, 0.92), 18)
 	toss_btn.pressed.connect(_on_wok_toss)
@@ -238,11 +257,12 @@ func _start_wok_minigame(recipe: Dictionary) -> void:
 func _on_wok_toss() -> void:
 	if _mode != "cooking_wok":
 		return
+	var did := String(_cook_recipe["id"])
 	if _cook_needle >= 0.36 and _cook_needle <= 0.64:
 		_cook_hits += 1
 		SoundSynth.play_sizzle()
+		cooking_live_update.emit("toss_hit", did)
 		if _cook_hits >= 3:
-			var did := String(_cook_recipe["id"])
 			GameState.add_item(did, 1)
 			if not GameState.table_dishes.has(did):
 				GameState.table_dishes.push_front(did)
@@ -259,12 +279,14 @@ func _on_wok_toss() -> void:
 			GameState.save_game()
 			visible = false
 			_mode = ""
+			cooking_live_update.emit("finish", did)
 			minigame_closed.emit(true)
 			return
 		_cook_status_lbl.text = "火候正好！滋啦飘香！（已成功 %d/3 次）" % _cook_hits
 	else:
 		_cook_misses += 1
 		SoundSynth.play_hoe()
+		cooking_live_update.emit("toss_miss", did)
 		_cook_status_lbl.text = "偏了一点点，看准中间金色旺火区再颠勺！（%d/3）" % _cook_hits
 
 func _process(delta: float) -> void:
@@ -277,17 +299,19 @@ func _process(delta: float) -> void:
 			if _fish_wait_timer <= 0.0:
 				_fish_phase = "reel"
 				SoundSynth.play_fish_bite()
+				fishing_live_update.emit("bite", false, "")
 				_fish_status_lbl.text = "★ 鱼咬钩了！长按按钮或空格让绿条框住小鱼！"
 		elif _fish_phase == "reel":
-			# Wild fish AI darting
 			_fish_target_timer -= delta
 			if _fish_target_timer <= 0.0:
 				_fish_target_timer = randf_range(0.45, 1.15)
 				_fish_target = randf_range(0.08, 0.90)
 			_fish_pos = lerpf(_fish_pos, _fish_target, delta * 2.5)
 
-			# Player control bar inertia
 			var holding := _reel_held or Input.is_action_pressed("jump") or Input.is_action_pressed("interact")
+			if holding != _last_reel_sent:
+				_last_reel_sent = holding
+				fishing_live_update.emit("reel", holding, "")
 			if holding:
 				_bar_vel += 2.35 * delta
 			else:
@@ -343,16 +367,23 @@ func _finish_fishing(success: bool) -> void:
 			catch_id = "shrimp"
 		GameState.add_item(catch_id, 1)
 		SoundSynth.play_harvest()
+		fishing_live_update.emit("catch", false, catch_id)
 		GameState.toast_requested.emit("★ 提竿成功！钓起了一条活蹦乱跳的「%s」！" % GameState.get_item_name(catch_id))
 		GameState.save_game()
 	else:
 		SoundSynth.play_splash()
+		fishing_live_update.emit("end", false, "")
 		GameState.toast_requested.emit("哎呀，鱼儿甩尾脱钩跑掉了，再试一竿吧！")
 	minigame_closed.emit(false)
 
 func _close_all() -> void:
+	var prev_mode := _mode
 	visible = false
 	_mode = ""
+	if prev_mode == "fishing":
+		fishing_live_update.emit("end", false, "")
+	elif prev_mode.begins_with("cooking"):
+		cooking_live_update.emit("end", "")
 	minigame_closed.emit(false)
 
 func _draw_fishing_bar() -> void:

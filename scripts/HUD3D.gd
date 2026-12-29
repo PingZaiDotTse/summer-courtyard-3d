@@ -38,6 +38,12 @@ var _hub_content: VBoxContainer
 var _hub_coins_lbl: Label
 var _hub_tab: int = 0
 
+# v6.3 Cozy Dusk-to-Dawn Sleep Curtain Overlay
+var _sleep_overlay: ColorRect
+var _sleep_lbl: Label
+var _sleep_phase: int = 0 # 0=idle, 1=fade_in, 2=dawn_hold, 3=fade_out
+var _sleep_t: float = 0.0
+
 # Unified Multi-Touch & Mouse Router (100% eliminates iOS touch/mouse double-fire bugs!)
 var _seen_real_touch: bool = false
 var _touches: Dictionary = {} # index -> {start, pos, t_ms, role}
@@ -69,10 +75,20 @@ func setup(w: CourtyardWorld3D) -> void:
 		if refresh_tbl and world:
 			world.refresh_table_dishes()
 	)
+	_minigames.fishing_live_update.connect(func(ph: String, rl: bool, fid: String):
+		if world:
+			world.on_fishing_live_update(ph, rl, fid)
+	)
+	_minigames.cooking_live_update.connect(func(ek: String, did: String):
+		if world:
+			world.on_cooking_live_update(ek, did)
+	)
 	add_child(_minigames)
+	_build_sleep_overlay()
 
 	world.prompt_updated.connect(_on_prompt_updated)
 	world.hub_requested.connect(_open_hub)
+	world.sleep_requested.connect(_begin_sleep_curtain)
 	GameState.state_changed.connect(_refresh_top_bar)
 	GameState.orders_changed.connect(_refresh_hub_if_open)
 	GameState.journal_updated.connect(_refresh_hub_if_open)
@@ -84,10 +100,15 @@ func setup(w: CourtyardWorld3D) -> void:
 	_refresh_top_bar()
 	_refresh_seed_chip()
 	var phub := OS.get_environment("PREVIEW_HUB")
+	var pmg := OS.get_environment("PREVIEW_MINIGAME")
 	if phub != "":
 		_open_hub(int(phub))
+	elif pmg == "fishing":
+		_minigames.open_fishing(false)
+		_minigames._fish_phase = "reel"
+		_minigames._fish_status_lbl.text = "★ 鱼咬钩了！长按按钮让绿条框住小鱼！"
 	else:
-		_show_toast("轻点画面任意处即可走过去或直接互动 · 点告示栏或「手账」接点单、装扮小院")
+		_show_toast("轻点小院物件即可坐秋千、长凳品茶、石桌吃瓜、喂鸡喂鱼、摇风铃或甩竿垂钓~")
 
 func _make_pill(bg: Color, border: Color, radius: int = 18, pad: int = 8) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -361,7 +382,7 @@ func _apply_safe_area() -> void:
 		rc.offset_top = -pad_b - 142.0
 	if _prompt_pill:
 		_prompt_pill.offset_right = -pad_r - 8.0
-		_prompt_pill.offset_left = -pad_r - 400.0
+		_prompt_pill.offset_left = -pad_r - 560.0
 		_prompt_pill.offset_bottom = -pad_b - 146.0
 		_prompt_pill.offset_top = -pad_b - 180.0
 	if _joy:
@@ -448,6 +469,8 @@ func _advance_dialogue() -> void:
 	_dlg_idx += 1
 	if _dlg_idx >= _dlg_lines.size():
 		_dialogue_panel.visible = false
+		if world:
+			world.set_talking_npc("")
 	else:
 		_dlg_text.text = String(_dlg_lines[_dlg_idx])
 
@@ -748,8 +771,8 @@ func _build_orders_tab() -> void:
 			act_b.pressed.connect(func():
 				if GameState.fulfill_order(oidx):
 					SoundSynth.play_quest_done()
-					if world and world.player_root:
-						world._spawn_vfx_burst("sparkle", world.player_root.position + Vector3(0, 1.1, 0), 14)
+					if world:
+						world.trigger_order_celebration()
 					_rebuild_hub()
 			)
 		else:
@@ -956,6 +979,56 @@ func _build_journal_tab() -> void:
 		nt.add_theme_color_override("font_color", Color(0.42, 0.32, 0.22) if unlocked else Color(0.58, 0.52, 0.44))
 		lv.add_child(nt)
 
+func _build_sleep_overlay() -> void:
+	_sleep_overlay = ColorRect.new()
+	_sleep_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sleep_overlay.color = Color(0.05, 0.08, 0.16, 1.0)
+	_sleep_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_sleep_overlay.visible = false
+	_sleep_overlay.modulate.a = 0.0
+	_sleep_overlay.z_index = 200
+	add_child(_sleep_overlay)
+
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sleep_overlay.add_child(cc)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 12)
+	cc.add_child(vb)
+
+	var title_lbl := Label.new()
+	title_lbl.text = "☽  老屋枕星眠 · 盛夏好梦  ☽"
+	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_lbl.add_theme_font_size_override("font_size", 24)
+	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.70))
+	vb.add_child(title_lbl)
+
+	_sleep_lbl = Label.new()
+	_sleep_lbl.text = "夜色渐深，老屋安眠中 · 听虫鸣伴好梦…"
+	_sleep_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sleep_lbl.add_theme_font_size_override("font_size", 17)
+	_sleep_lbl.add_theme_color_override("font_color", Color(0.98, 0.95, 0.86))
+	vb.add_child(_sleep_lbl)
+
+func _begin_sleep_curtain() -> void:
+	if _sleep_phase > 0 or not _sleep_overlay:
+		return
+	_more_panel.visible = false
+	_hub_panel.visible = false
+	_bag_panel.visible = false
+	_dialogue_panel.visible = false
+	_reset_all_touches()
+	_sleep_phase = 1
+	_sleep_t = 0.0
+	_sleep_overlay.color = Color(0.05, 0.08, 0.16, 1.0)
+	_sleep_overlay.modulate.a = 0.0
+	_sleep_overlay.visible = true
+	if _sleep_lbl:
+		_sleep_lbl.text = "夜色渐深，老屋安眠中 · 听虫鸣伴好梦…"
+
 func _open_minigame(kind: String, ctx: Dictionary) -> void:
 	_more_panel.visible = false
 	_hub_panel.visible = false
@@ -979,10 +1052,19 @@ func _on_prompt_updated(label_text: String, can_act: bool, mode_str: String, sho
 	elif mode_str == "boat_fish":
 		_action_btn.text = "垂钓"
 		_jump_btn.text = "划桨"
+	elif mode_str == "swing":
+		_action_btn.text = "荡高"
+		_jump_btn.text = "下来"
+	elif mode_str == "bench":
+		_action_btn.text = "品茶"
+		_jump_btn.text = "起身"
+	elif mode_str == "table_seat":
+		_action_btn.text = "品尝"
+		_jump_btn.text = "起身"
 	else:
-		_action_btn.text = short_btn if can_act else "互动"
+		_action_btn.text = short_btn if short_btn != "" else ("互动" if can_act else "伸懒腰")
 		_jump_btn.text = "跳"
-	_action_btn.modulate = Color(1.0, 1.0, 1.0, 1.0) if can_act else Color(1.0, 1.0, 1.0, 0.72)
+	_action_btn.modulate = Color(1.0, 1.0, 1.0, 1.0) if can_act else Color(1.0, 1.0, 1.0, 0.82)
 
 func _refresh_top_bar() -> void:
 	if _status_label:
@@ -1021,8 +1103,8 @@ func _reset_all_touches() -> void:
 		world.joy_input = Vector2.ZERO
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _minigames.visible or _dialogue_panel.visible or _bag_panel.visible or _hub_panel.visible:
-		if _joy_touch_id != -1:
+	if _sleep_phase > 0 or _minigames.visible or _dialogue_panel.visible or _bag_panel.visible or _hub_panel.visible:
+		if _joy_touch_id != -1 or not _touches.is_empty():
 			_reset_all_touches()
 		return
 
@@ -1145,10 +1227,47 @@ func _process(delta: float) -> void:
 	if vp.distance_to(_last_vp_size) > 4.0:
 		_apply_safe_area()
 	_refresh_top_bar()
+	var modal_open := (_sleep_phase > 0) or _minigames.visible or _dialogue_panel.visible or _hub_panel.visible or _bag_panel.visible
+	var rc := get_node_or_null("RightControls") as Control
+	if rc:
+		rc.visible = not modal_open
+	if _joy:
+		_joy.visible = not modal_open
+	if _prompt_pill:
+		_prompt_pill.visible = (not modal_open) and (_prompt_pill.text != "")
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_lbl:
 			_toast_lbl.visible = false
+	if _sleep_phase > 0 and _sleep_overlay:
+		_sleep_t += delta
+		if _sleep_phase == 1:
+			var u := clampf(_sleep_t / 0.72, 0.0, 1.0)
+			_sleep_overlay.modulate.a = u * u * (3.0 - 2.0 * u)
+			if _sleep_t >= 0.72:
+				_sleep_phase = 2
+				_sleep_t = 0.0
+				_sleep_overlay.modulate.a = 1.0
+				if _sleep_lbl:
+					_sleep_lbl.text = "☀ 晨雾初散 · 鸡鸣报晓，体力已全满！"
+				if world:
+					world.finish_sleep_dawn()
+		elif _sleep_phase == 2:
+			var u := clampf(_sleep_t / 0.68, 0.0, 1.0)
+			_sleep_overlay.color = Color(0.05, 0.08, 0.16, 1.0).lerp(Color(0.24, 0.17, 0.22, 1.0), u)
+			if _sleep_t >= 0.68:
+				_sleep_phase = 3
+				_sleep_t = 0.0
+		elif _sleep_phase == 3:
+			var u := clampf(_sleep_t / 0.72, 0.0, 1.0)
+			_sleep_overlay.modulate.a = 1.0 - (u * u * (3.0 - 2.0 * u))
+			if _sleep_t >= 0.72:
+				_sleep_overlay.visible = false
+				_sleep_overlay.modulate.a = 0.0
+				_sleep_overlay.color = Color(0.05, 0.08, 0.16, 1.0)
+				_sleep_phase = 0
+				_sleep_t = 0.0
+		return
 	if Input.is_action_just_pressed("interact") and not _minigames.visible and not _dialogue_panel.visible and not _hub_panel.visible:
 		world.perform_primary_action()
 	if Input.is_action_just_pressed("jump") and not _minigames.visible and not _dialogue_panel.visible and not _hub_panel.visible:
