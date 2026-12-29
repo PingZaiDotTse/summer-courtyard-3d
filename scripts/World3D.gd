@@ -515,16 +515,18 @@ func _build_architecture_and_props() -> void:
 
 	# 2. Courtyard Landmarks + Grounded Contact AO Shadows + Dynamic 3D Gourmet Feast on Stone Table!
 	var tbl_n := _spawn_glb("stone_table_set.glb", STONE_TABLE_POS, 0.2, 1.08)
-	_add_contact_shadow(tbl_n, 1.75, 1.75, 0.44)
+	_add_contact_shadow(tbl_n, 2.05, 2.05, 0.56)
+	for sang in [0.48, 2.02, 3.62, 5.18]:
+		_add_contact_shadow(tbl_n, 0.68, 0.68, 0.54, Vector3(cos(sang) * 1.34, 0.0, -sin(sang) * 1.34))
 	table_dish_root = Node3D.new()
-	table_dish_root.position = Vector3(0.0, 0.815, 0.0)
+	table_dish_root.position = Vector3(0.0, 0.816, 0.0)
 	tbl_n.add_child(table_dish_root)
 	refresh_table_dishes()
 	var dry_n := _spawn_glb("drying_pergola.glb", DRYING_POS, 0.14, 1.05)
 	_add_contact_shadow(dry_n, 2.55, 1.75, 0.40, Vector3(0.0, 0.0, 0.0))
 	_spawn_glb("wooden_dock.glb", Vector3(7.6, -0.42, -0.4), PI * 0.5, 1.05)
 	var bnc_n := _spawn_glb("stone_bench.glb", Vector3(4.4, 0.0, 3.8), -PI * 0.42, 1.05)
-	_add_contact_shadow(bnc_n, 1.15, 0.52, 0.44)
+	_add_contact_shadow(bnc_n, 1.32, 0.66, 0.54)
 	var jar1 := _spawn_glb("water_jar.glb", Vector3(4.5, 0.0, 6.2), 0.0, 1.15)
 	_add_contact_shadow(jar1, 0.65, 0.65, 0.48)
 	var jar2 := _spawn_glb("water_jar.glb", Vector3(-6.2, 0.0, 15.2), 0.6, 1.05)
