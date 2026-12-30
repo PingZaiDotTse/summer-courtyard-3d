@@ -114,10 +114,16 @@ func _make_loop_player(path: String, init_db: float) -> AudioStreamPlayer:
 		p.play()
 	return p
 
+var _mix_acc: float = 0.0
+
 func _process(delta: float) -> void:
 	if _duck_timer > 0.0:
 		_duck_timer = maxf(0.0, _duck_timer - delta)
-	_update_mix(delta)
+	_mix_acc += delta
+	if _mix_acc >= 0.12:
+		var dt := _mix_acc
+		_mix_acc = 0.0
+		_update_mix(dt)
 
 func _update_mix(delta: float) -> void:
 	var h: float = GameState.time_hours if is_instance_valid(GameState) else 14.0

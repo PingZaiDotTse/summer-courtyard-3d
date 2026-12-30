@@ -181,7 +181,20 @@ func _build_all_materials() -> void:
 	cloud_card_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	cloud_card_mat.disable_fog = true
 
-func _get_styled_solid(orig: StandardMaterial3D) -> ShaderMaterial:
+var _no_outline_cache: Dictionary = {}
+
+func _get_no_outline_variant(m: ShaderMaterial) -> ShaderMaterial:
+	if m == null or m.next_pass == null:
+		return m
+	var id := m.get_instance_id()
+	if _no_outline_cache.has(id):
+		return _no_outline_cache[id]
+	var dup := m.duplicate(false) as ShaderMaterial
+	dup.next_pass = null
+	_no_outline_cache[id] = dup
+	return dup
+
+func _get_styled_solid(orig: StandardMaterial3D, use_outline: bool = true) -> ShaderMaterial:
 	var c := orig.albedo_color
 	var lum := c.r * 0.299 + c.g * 0.587 + c.b * 0.114
 	var desat := Color(
@@ -202,16 +215,18 @@ func _get_styled_solid(orig: StandardMaterial3D) -> ShaderMaterial:
 		clampf(desat.b * 0.89, 0.05, 0.82),
 		1.0
 	)
-	var key := "%d_%d_%d_%d" % [int(styled_col.r * 255), int(styled_col.g * 255), int(styled_col.b * 255), int(orig.roughness * 100)]
+	var key := "%d_%d_%d_%d_%d" % [int(styled_col.r * 255), int(styled_col.g * 255), int(styled_col.b * 255), int(orig.roughness * 100), 1 if use_outline else 0]
 	if _solid_cache.has(key):
 		return _solid_cache[key]
-	var m := _surf("", "", styled_col, 1.0, maxf(orig.roughness, 0.70), orig.metallic, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)
+	var m := _surf("", "", styled_col, 1.0, maxf(orig.roughness, 0.70), orig.metallic, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char if use_outline else null)
 	_solid_cache[key] = m
 	return m
 
-func apply_materials_to_glb(root: Node) -> void:
+func apply_materials_to_glb(root: Node, use_outline: bool = true, cast_shadows: bool = true) -> void:
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
+		if not cast_shadows:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if mi.mesh:
 			var sc := mi.mesh.get_surface_count()
 			for i in range(sc):
@@ -222,11 +237,12 @@ func apply_materials_to_glb(root: Node) -> void:
 					if dot != -1:
 						mname = mname.substr(0, dot)
 					if mats.has(mname):
-						mi.set_surface_override_material(i, mats[mname])
+						var mat: ShaderMaterial = mats[mname]
+						mi.set_surface_override_material(i, mat if use_outline else _get_no_outline_variant(mat))
 					elif orig is StandardMaterial3D:
-						mi.set_surface_override_material(i, _get_styled_solid(orig as StandardMaterial3D))
+						mi.set_surface_override_material(i, _get_styled_solid(orig as StandardMaterial3D, use_outline))
 	for c in root.get_children():
-		apply_materials_to_glb(c)
+		apply_materials_to_glb(c, use_outline, cast_shadows)
 
 func apply_hero_outfit(root: Node, spec: Dictionary) -> void:
 	var shirt_m := _surf("", "", spec.get("shirt", Color(0.94, 0.92, 0.86)), 1.0, 0.80, 0.0, Color.BLACK, 0.0, 0.10, 0.0, ink_mat_char)

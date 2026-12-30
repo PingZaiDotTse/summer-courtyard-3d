@@ -19,19 +19,34 @@ var _toast_timer: float = 0.0
 var _joy: TouchThumbstick
 var _minigames: ActionMinigames
 
-# RPG Dialogue Box
+# RPG Dialogue Box + Inline Villager Gift Strip
 var _dialogue_panel: PanelContainer
 var _dlg_portrait: TextureRect
 var _dlg_speaker: Label
 var _dlg_text: Label
+var _dlg_gift_btn: Button
+var _dlg_gift_strip: HFlowContainer
+var _dlg_npc_id: String = ""
 var _dlg_lines: Array = []
 var _dlg_idx: int = 0
+
+# v7.0 Left-Top Stardew Chapter Goal Sticky Note + Reusable Paper Story Modal (Letter / Bottle / Daily Summary)
+var _goal_btn: Button
+var _last_goal_sig: String = ""
+var _story_modal: PanelContainer
+var _story_title: Label
+var _story_body: Label
+var _story_footer: Label
+var _story_close_btn: Button
+var _pending_summary: Dictionary = {}
+var _reset_confirm_t: float = 0.0
+var _reset_btn: Button
 
 # Woven Basket & Seed Switcher Drawer
 var _bag_panel: PanelContainer
 var _bag_list: VBoxContainer
 
-# v6.2 Unified 4-Tab Courtyard Hub (Daily Orders / 3D Decor Shop / Outfits / Illustrated Journal!)
+# v7.0 Unified 5-Tab Courtyard Hub (点单 · 乡邻 · 小铺 · 换装 · 图鉴!)
 var _hub_panel: PanelContainer
 var _hub_tab_btns: Array[Button] = []
 var _hub_content: VBoxContainer
@@ -43,6 +58,14 @@ var _sleep_overlay: ColorRect
 var _sleep_lbl: Label
 var _sleep_phase: int = 0 # 0=idle, 1=fade_in, 2=dawn_hold, 3=fade_out
 var _sleep_t: float = 0.0
+
+# Zero-allocation HUD dirty caches & quality preset toggle
+var _quality_btn: Button
+var _right_controls: Control
+var _last_status_txt: String = ""
+var _last_stamina_i: int = -1
+var _last_hub_alert: int = -1
+var _top_bar_acc: float = 0.0
 
 # Unified Multi-Touch & Mouse Router (100% eliminates iOS touch/mouse double-fire bugs!)
 var _seen_real_touch: bool = false
@@ -64,11 +87,13 @@ func setup(w: CourtyardWorld3D) -> void:
 	add_child(_joy)
 
 	_build_top_bar()
+	_build_goal_sticky_note()
 	_build_more_popover()
 	_build_bottom_controls()
 	_build_dialogue_box()
 	_build_bag_drawer()
 	_build_hub_drawer()
+	_build_story_modal()
 
 	_minigames = ActionMinigames.new()
 	_minigames.minigame_closed.connect(func(refresh_tbl: bool):
@@ -94,6 +119,9 @@ func setup(w: CourtyardWorld3D) -> void:
 	GameState.journal_updated.connect(_refresh_hub_if_open)
 	GameState.toast_requested.connect(_show_toast)
 	GameState.dialogue_requested.connect(_open_dialogue)
+	GameState.npc_dialogue_opened.connect(_open_npc_dialogue)
+	GameState.bottle_story_requested.connect(_open_bottle_postcard)
+	GameState.day_summary_requested.connect(_on_day_summary_ready)
 	GameState.minigame_requested.connect(_open_minigame)
 
 	_apply_safe_area()
@@ -101,14 +129,21 @@ func setup(w: CourtyardWorld3D) -> void:
 	_refresh_seed_chip()
 	var phub := OS.get_environment("PREVIEW_HUB")
 	var pmg := OS.get_environment("PREVIEW_MINIGAME")
+	var plet := OS.get_environment("PREVIEW_LETTER")
+	var pcam := OS.get_environment("PREVIEW_CAM")
+	var pact := OS.get_environment("PREVIEW_ACTION")
 	if phub != "":
 		_open_hub(int(phub))
+	elif plet == "1":
+		_open_intro_letter()
 	elif pmg == "fishing":
 		_minigames.open_fishing(false)
 		_minigames._fish_phase = "reel"
-		_minigames._fish_status_lbl.text = "★ 鱼咬钩了！长按按钮让绿条框住小鱼！"
+		_minigames._fish_status_lbl.text = "★★★ 巨物咬钩！！疑似传说鱼王上钩，稳住绿条！"
+	elif not GameState.seen_intro_letter and pcam == "" and pact == "":
+		_open_intro_letter()
 	else:
-		_show_toast("轻点小院物件即可坐秋千、长凳品茶、石桌吃瓜、喂鸡喂鱼、摇风铃或甩竿垂钓~")
+		_show_toast("轻点荒草开荒、刨发光土堆挖宝、捞荷塘漂流瓶或找乡邻聊天送礼~")
 
 func _make_pill(bg: Color, border: Color, radius: int = 18, pad: int = 8) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -222,6 +257,38 @@ func _build_top_bar() -> void:
 	_toast_lbl.add_theme_constant_override("outline_size", 6)
 	add_child(_toast_lbl)
 
+func _build_goal_sticky_note() -> void:
+	_goal_btn = Button.new()
+	_goal_btn.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_goal_btn.offset_left = 18.0
+	_goal_btn.offset_top = 74.0
+	_goal_btn.offset_right = 278.0
+	_goal_btn.offset_bottom = 124.0
+	_goal_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_goal_btn.add_theme_font_size_override("font_size", 12)
+	_style_btn(_goal_btn, Color(0.99, 0.96, 0.87, 0.88), Color(0.28, 0.18, 0.10), 14)
+	_goal_btn.pressed.connect(_on_goal_clicked)
+	add_child(_goal_btn)
+
+func _on_goal_clicked() -> void:
+	var g := GameState.get_active_goal()
+	if bool(g.get("done", false)) and GameState.chapter_idx < 6:
+		if GameState.claim_active_goal():
+			SoundSynth.play_quest_done()
+			if world:
+				world.trigger_order_celebration()
+			_refresh_top_bar()
+		return
+	SoundSynth.play_ui_tap()
+	if GameState.chapter_idx == 2:
+		_open_hub(1) # Open Villagers tab to see favorite gifts!
+	elif GameState.chapter_idx == 5:
+		_open_hub(2) # Open Decor shop tab!
+	else:
+		_show_toast("【%s】%s（进度 %d/%d · 完成后点便签领 +%d 铜钱）" % [
+			String(g["chapter"]), String(g["desc"]), int(g["cur"]), int(g["target"]), int(g["reward"])
+		])
+
 func _build_more_popover() -> void:
 	_more_panel = PanelContainer.new()
 	_more_panel.visible = false
@@ -229,7 +296,7 @@ func _build_more_popover() -> void:
 	_more_panel.offset_left = -168.0
 	_more_panel.offset_right = -18.0
 	_more_panel.offset_top = 68.0
-	_more_panel.offset_bottom = 264.0
+	_more_panel.offset_bottom = 350.0
 	_more_panel.add_theme_stylebox_override("panel", _make_pill(Color(0.99, 0.97, 0.91, 0.95), Color(0.50, 0.36, 0.22, 0.72), 18, 10))
 	add_child(_more_panel)
 
@@ -256,7 +323,55 @@ func _build_more_popover() -> void:
 		)
 		vb.add_child(b)
 
+	_quality_btn = Button.new()
+	_quality_btn.text = world.get_quality_label() if world else "画质：流畅省电"
+	_quality_btn.custom_minimum_size = Vector2(126.0, 38.0)
+	_quality_btn.add_theme_font_size_override("font_size", 13)
+	_style_btn(_quality_btn, Color(0.92, 0.96, 0.90, 0.96), Color(0.18, 0.44, 0.28), 14)
+	_quality_btn.pressed.connect(func():
+		SoundSynth.play_ui_tap()
+		if world:
+			var msg := world.cycle_quality_mode()
+			_quality_btn.text = world.get_quality_label()
+			_show_toast(msg)
+	)
+	vb.add_child(_quality_btn)
+
+	_reset_btn = Button.new()
+	_reset_btn.text = "↺ 重开旧院新档"
+	_reset_btn.custom_minimum_size = Vector2(126.0, 36.0)
+	_reset_btn.add_theme_font_size_override("font_size", 12)
+	_style_btn(_reset_btn, Color(0.98, 0.92, 0.88, 0.95), Color(0.62, 0.24, 0.16), 14)
+	_reset_btn.pressed.connect(_on_reset_clicked)
+	vb.add_child(_reset_btn)
+
+func _on_reset_clicked() -> void:
+	SoundSynth.play_ui_tap()
+	if _reset_confirm_t <= 0.0:
+		_reset_confirm_t = 4.0
+		if _reset_btn:
+			_reset_btn.text = "再点一次确认重开"
+		_show_toast("4 秒内再点一次，将清空当前存档并从荒废旧院第 1 天重新开始！")
+		return
+	_reset_confirm_t = 0.0
+	if _reset_btn:
+		_reset_btn.text = "↺ 重开旧院新档"
+	_more_panel.visible = false
+	GameState.start_brand_new_game()
+	if world:
+		world.refresh_decor("")
+		world.refresh_table_dishes()
+		world.refresh_hero_outfit()
+		world._refresh_world_events()
+	_refresh_top_bar()
+	_open_intro_letter()
+
 func _toggle_more() -> void:
+	if _quality_btn and world:
+		_quality_btn.text = world.get_quality_label()
+	_reset_confirm_t = 0.0
+	if _reset_btn:
+		_reset_btn.text = "↺ 重开旧院新档"
 	_more_panel.visible = not _more_panel.visible
 
 func _on_audio_clicked() -> void:
@@ -290,6 +405,7 @@ func _build_bottom_controls() -> void:
 	# Compact right-side controls (Seed switcher chip + Jump/Horn + Smart Context Action Button)
 	var right_col := VBoxContainer.new()
 	right_col.name = "RightControls"
+	_right_controls = right_col
 	right_col.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	right_col.offset_left = -214.0
 	right_col.offset_right = -20.0
@@ -366,11 +482,16 @@ func _apply_safe_area() -> void:
 		_top_bar.offset_top = pad_t
 		_top_bar.offset_right = -pad_r
 		_top_bar.offset_bottom = pad_t + 54.0
+	if _goal_btn:
+		_goal_btn.offset_left = pad_l
+		_goal_btn.offset_top = pad_t + 60.0
+		_goal_btn.offset_right = pad_l + minf(276.0, (vp.x - pad_l - pad_r) * 0.44)
+		_goal_btn.offset_bottom = pad_t + 110.0
 	if _more_panel:
 		_more_panel.offset_right = -pad_r
-		_more_panel.offset_left = -pad_r - 150.0
+		_more_panel.offset_left = -pad_r - 154.0
 		_more_panel.offset_top = pad_t + 58.0
-		_more_panel.offset_bottom = pad_t + 252.0
+		_more_panel.offset_bottom = pad_t + 344.0
 	if _toast_lbl:
 		_toast_lbl.offset_top = pad_t + 62.0
 		_toast_lbl.offset_bottom = pad_t + 100.0
@@ -388,19 +509,26 @@ func _apply_safe_area() -> void:
 	if _joy:
 		_joy.set_idle_anchor(Vector2(pad_l + 96.0, vp.y - pad_b - 94.0))
 	if _hub_panel:
-		var hw := minf(295.0, (vp.x - pad_l - pad_r) * 0.48)
-		var hh := minf(240.0, (vp.y - pad_t - pad_b) * 0.43)
+		var hw := minf(310.0, (vp.x - pad_l - pad_r) * 0.48)
+		var hh := minf(242.0, (vp.y - pad_t - pad_b) * 0.43)
 		_hub_panel.offset_left = -hw
 		_hub_panel.offset_right = hw
 		_hub_panel.offset_top = -hh
 		_hub_panel.offset_bottom = hh
 	if _bag_panel:
-		var bw := minf(260.0, (vp.x - pad_l - pad_r) * 0.48)
-		var bh := minf(225.0, (vp.y - pad_t - pad_b) * 0.42)
+		var bw := minf(270.0, (vp.x - pad_l - pad_r) * 0.48)
+		var bh := minf(228.0, (vp.y - pad_t - pad_b) * 0.42)
 		_bag_panel.offset_left = -bw
 		_bag_panel.offset_right = bw
 		_bag_panel.offset_top = -bh
 		_bag_panel.offset_bottom = bh
+	if _story_modal:
+		var sw := minf(265.0, (vp.x - pad_l - pad_r) * 0.47)
+		var sh := minf(205.0, (vp.y - pad_t - pad_b) * 0.42)
+		_story_modal.offset_left = -sw
+		_story_modal.offset_right = sw
+		_story_modal.offset_top = -sh
+		_story_modal.offset_bottom = sh
 
 func _build_dialogue_box() -> void:
 	_dialogue_panel = PanelContainer.new()
@@ -408,8 +536,8 @@ func _build_dialogue_box() -> void:
 	_dialogue_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_dialogue_panel.offset_left = 36.0
 	_dialogue_panel.offset_right = -36.0
-	_dialogue_panel.offset_top = -205.0
-	_dialogue_panel.offset_bottom = -24.0
+	_dialogue_panel.offset_top = -232.0
+	_dialogue_panel.offset_bottom = -20.0
 	_dialogue_panel.add_theme_stylebox_override("panel", _make_pill(Color(0.99, 0.97, 0.91, 0.97), Color(0.50, 0.35, 0.20, 0.90), 22, 14))
 	add_child(_dialogue_panel)
 
@@ -425,31 +553,60 @@ func _build_dialogue_box() -> void:
 
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 8)
+	vb.add_theme_constant_override("separation", 7)
 	hb.add_child(vb)
 
 	_dlg_speaker = Label.new()
-	_dlg_speaker.add_theme_font_size_override("font_size", 20)
+	_dlg_speaker.add_theme_font_size_override("font_size", 19)
 	_dlg_speaker.add_theme_color_override("font_color", Color(0.18, 0.46, 0.28))
 	vb.add_child(_dlg_speaker)
 
 	_dlg_text = Label.new()
 	_dlg_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_dlg_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_dlg_text.add_theme_font_size_override("font_size", 17)
+	_dlg_text.add_theme_font_size_override("font_size", 16)
 	_dlg_text.add_theme_color_override("font_color", Color(0.24, 0.16, 0.10))
 	vb.add_child(_dlg_text)
 
+	_dlg_gift_strip = HFlowContainer.new()
+	_dlg_gift_strip.visible = false
+	_dlg_gift_strip.add_theme_constant_override("h_separation", 6)
+	_dlg_gift_strip.add_theme_constant_override("v_separation", 5)
+	vb.add_child(_dlg_gift_strip)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_END
+	btn_row.add_theme_constant_override("separation", 10)
+	vb.add_child(btn_row)
+
+	_dlg_gift_btn = Button.new()
+	_dlg_gift_btn.text = "♥ 赠予礼物"
+	_dlg_gift_btn.custom_minimum_size = Vector2(126.0, 38.0)
+	_dlg_gift_btn.visible = false
+	_style_btn(_dlg_gift_btn, Color(0.92, 0.68, 0.24), Color(1.0, 0.99, 0.92), 14)
+	_dlg_gift_btn.pressed.connect(_toggle_gift_strip)
+	btn_row.add_child(_dlg_gift_btn)
+
 	var next_btn := Button.new()
 	next_btn.text = "继续对话 ▶"
-	next_btn.custom_minimum_size = Vector2(138.0, 40.0)
-	next_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	next_btn.custom_minimum_size = Vector2(138.0, 38.0)
 	_style_btn(next_btn, Color(0.24, 0.58, 0.36), Color(1.0, 0.98, 0.92), 14)
 	next_btn.pressed.connect(_advance_dialogue)
-	vb.add_child(next_btn)
+	btn_row.add_child(next_btn)
+
+func _hearts_str(n: int) -> String:
+	var s := ""
+	for i in range(5):
+		s += "♥" if i < n else "♡"
+	return s
 
 func _open_dialogue(npc_name: String, npc_role: String, lines: Array, reward_coins: int, _quest_id: String) -> void:
+	_open_npc_dialogue("", npc_name, npc_role, lines, reward_coins)
+
+func _open_npc_dialogue(npc_id: String, npc_name: String, npc_role: String, lines: Array, reward_coins: int) -> void:
 	_more_panel.visible = false
+	_dlg_npc_id = npc_id
+	_dlg_gift_strip.visible = false
 	var parts := npc_name.split("|")
 	var display_name := parts[0]
 	if parts.size() > 1 and world.portrait_tex.has(parts[1]):
@@ -459,20 +616,190 @@ func _open_dialogue(npc_name: String, npc_role: String, lines: Array, reward_coi
 		_dlg_portrait.visible = false
 	_dlg_lines = lines
 	_dlg_idx = 0
-	var extra := ("  ★ 委托达成 +%d 铜钱" % reward_coins) if reward_coins > 0 else ""
-	_dlg_speaker.text = "%s · %s%s" % [display_name, npc_role, extra]
+	var h_txt := ("  " + _hearts_str(GameState.get_npc_hearts(npc_id))) if npc_id != "" else ""
+	var extra := ("  ★ +%d 铜钱" % reward_coins) if reward_coins > 0 else ""
+	_dlg_speaker.text = "%s · %s%s%s" % [display_name, npc_role, h_txt, extra]
 	_dlg_text.text = String(_dlg_lines[0]) if _dlg_lines.size() > 0 else ""
+	if _dlg_gift_btn:
+		var can_show := npc_id != "" and GameState.VILLAGER_PROFILES.has(npc_id)
+		_dlg_gift_btn.visible = can_show
+		if can_show:
+			var already := bool(GameState.npc_gifted_today.get(npc_id, false))
+			_dlg_gift_btn.disabled = already
+			_dlg_gift_btn.text = "今日已赠 ✓" if already else "♥ 赠予礼物"
 	_dialogue_panel.visible = true
+
+func _toggle_gift_strip() -> void:
+	SoundSynth.play_ui_tap()
+	if _dlg_npc_id == "":
+		return
+	_dlg_gift_strip.visible = not _dlg_gift_strip.visible
+	if not _dlg_gift_strip.visible:
+		return
+	for c in _dlg_gift_strip.get_children():
+		c.queue_free()
+	var added := 0
+	for iid in GameState.inventory.keys():
+		var cnt := int(GameState.inventory[iid])
+		if cnt <= 0:
+			continue
+		var item_id := String(iid)
+		var tier := GameState.get_gift_tier(_dlg_npc_id, item_id)
+		var tag := "★最爱 " if tier == "loved" else ("♥喜 " if tier == "liked" else "")
+		var b := Button.new()
+		b.text = "%s%s×%d" % [tag, GameState.get_item_name(item_id), cnt]
+		b.add_theme_font_size_override("font_size", 12)
+		var bg := Color(0.95, 0.78, 0.32) if tier == "loved" else (Color(0.86, 0.94, 0.84) if tier == "liked" else Color(0.95, 0.92, 0.84))
+		_style_btn(b, bg, Color(0.24, 0.14, 0.06), 10)
+		b.pressed.connect(func(): _do_give_gift(item_id))
+		_dlg_gift_strip.add_child(b)
+		added += 1
+		if added >= 8:
+			break
+	if added == 0:
+		var empty_l := Label.new()
+		empty_l.text = "竹篮现在空空的，去摘菜、钓鱼或挖宝后再来送礼吧！"
+		empty_l.add_theme_font_size_override("font_size", 13)
+		empty_l.add_theme_color_override("font_color", Color(0.50, 0.36, 0.22))
+		_dlg_gift_strip.add_child(empty_l)
+
+func _do_give_gift(item_id: String) -> void:
+	if _dlg_npc_id == "":
+		return
+	var res := GameState.give_gift_to_villager(_dlg_npc_id, item_id)
+	if not bool(res.get("ok", false)):
+		_show_toast(String(res.get("reason", "")))
+		return
+	var loved := String(res.get("tier", "")) == "loved"
+	if loved or bool(res.get("leveled", false)):
+		SoundSynth.play_quest_done()
+	else:
+		SoundSynth.play_harvest()
+	if world:
+		world.play_villager_gift_reaction(_dlg_npc_id, loved)
+	_dlg_gift_strip.visible = false
+	_dlg_gift_btn.disabled = true
+	_dlg_gift_btn.text = "今日已赠 ✓"
+	var prof: Dictionary = GameState.VILLAGER_PROFILES[_dlg_npc_id]
+	var rew := int(res.get("reward", 0))
+	var extra := ("  ★ +%d 铜钱" % rew) if rew > 0 else ""
+	_dlg_speaker.text = "%s · %s  %s%s" % [String(prof["name"]), String(prof["role"]), _hearts_str(GameState.get_npc_hearts(_dlg_npc_id)), extra]
+	_dlg_lines = res.get("lines", [])
+	_dlg_idx = 0
+	_dlg_text.text = String(_dlg_lines[0]) if _dlg_lines.size() > 0 else ""
+	_refresh_top_bar()
 
 func _advance_dialogue() -> void:
 	SoundSynth.play_ui_tap()
 	_dlg_idx += 1
 	if _dlg_idx >= _dlg_lines.size():
 		_dialogue_panel.visible = false
+		_dlg_gift_strip.visible = false
 		if world:
 			world.set_talking_npc("")
 	else:
 		_dlg_text.text = String(_dlg_lines[_dlg_idx])
+
+# ==========================================================
+# v7.0 REUSABLE RICE-PAPER MODAL (Opening Letter / Drift Bottle / Daily Summary!)
+# ==========================================================
+func _build_story_modal() -> void:
+	_story_modal = PanelContainer.new()
+	_story_modal.visible = false
+	_story_modal.z_index = 120
+	_story_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_story_modal.offset_left = -260.0
+	_story_modal.offset_right = 260.0
+	_story_modal.offset_top = -195.0
+	_story_modal.offset_bottom = 195.0
+	_story_modal.add_theme_stylebox_override("panel", _make_pill(Color(0.99, 0.96, 0.89, 0.98), Color(0.56, 0.38, 0.20, 0.92), 22, 18))
+	add_child(_story_modal)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	_story_modal.add_child(vb)
+
+	_story_title = Label.new()
+	_story_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_story_title.add_theme_font_size_override("font_size", 20)
+	_story_title.add_theme_color_override("font_color", Color(0.46, 0.24, 0.08))
+	vb.add_child(_story_title)
+
+	_story_body = Label.new()
+	_story_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_story_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_story_body.add_theme_font_size_override("font_size", 15)
+	_story_body.add_theme_color_override("font_color", Color(0.24, 0.16, 0.10))
+	vb.add_child(_story_body)
+
+	_story_footer = Label.new()
+	_story_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_story_footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_story_footer.add_theme_font_size_override("font_size", 14)
+	_story_footer.add_theme_color_override("font_color", Color(0.18, 0.48, 0.28))
+	vb.add_child(_story_footer)
+
+	_story_close_btn = Button.new()
+	_story_close_btn.text = "收下并继续 ▶"
+	_story_close_btn.custom_minimum_size = Vector2(210.0, 44.0)
+	_story_close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_story_close_btn.add_theme_font_size_override("font_size", 15)
+	_style_btn(_story_close_btn, Color(0.22, 0.56, 0.35), Color(1.0, 0.99, 0.92), 16)
+	_story_close_btn.pressed.connect(func():
+		SoundSynth.play_ui_tap()
+		_story_modal.visible = false
+		if not GameState.seen_intro_letter:
+			GameState.seen_intro_letter = true
+			GameState.save_game()
+			_show_toast("欢迎回家！先点院里的野草/乱石清理庭院，或给第一块菜畦浇水吧~")
+	)
+	vb.add_child(_story_close_btn)
+
+func _open_intro_letter() -> void:
+	if not _story_modal:
+		return
+	_more_panel.visible = false
+	_hub_panel.visible = false
+	_bag_panel.visible = false
+	_story_title.text = "✉  外婆留在门廊的一封信"
+	_story_body.text = "亲爱的囡囡：\n\n外婆把这座白墙黛瓦的老院子、门前八块菜畦和一整池碧绿荷塘都交给你啦。空了大半年，院子石板缝里长了不少荒草，几块菜畦也荒着，小白猫每天都趴在门廊等你回家呢。\n\n不用着急，先除草开荒、浇水种菜，去乡道和树下刨一刨发光的旧土堆，荷塘岸边还常漂来远方的玻璃漂流瓶。有空多找王奶奶、邮递员阿明和画家林川聊聊天、送些土特产，他们都有藏在心底的江南故事和拿手秘籍送给你！"
+	_story_footer.text = "提示：留意左上角「归田便签」小目标，完成章节可领丰厚铜钱嘉奖！"
+	_story_close_btn.text = "推开院门，开启归田生活 ▶"
+	_story_modal.visible = true
+
+func _open_bottle_postcard(title: String, body: String, reward_text: String) -> void:
+	if not _story_modal:
+		return
+	_more_panel.visible = false
+	_hub_panel.visible = false
+	_bag_panel.visible = false
+	_story_title.text = "★ 荷塘漂流瓶 · %s" % title
+	_story_body.text = body
+	_story_footer.text = "漂流瓶奇遇收获：%s" % reward_text
+	_story_close_btn.text = "收入手账图鉴 ✓"
+	_story_modal.visible = true
+
+func _on_day_summary_ready(summary: Dictionary) -> void:
+	_pending_summary = summary
+
+func _show_pending_day_summary() -> void:
+	if _pending_summary.is_empty() or not _story_modal:
+		return
+	var s := _pending_summary
+	_pending_summary = {}
+	_story_title.text = "☀  第 %d 天 · 归田手账小结" % int(s.get("finished_day", 1))
+	var lines: Array[String] = [
+		"• 今日入账铜钱：+%d 铜钱（当前积蓄 %d 铜钱）" % [int(s.get("coins_earned", 0)), int(s.get("total_coins", GameState.coins))],
+		"• 田园劳作：清理荒草 %d 处 ｜ 采摘蔬菜 %d 次 ｜ 荷塘垂钓 %d 尾" % [int(s.get("debris", 0)), int(s.get("harvested", 0)), int(s.get("fish", 0))],
+		"• 奇遇与情谊：挖宝土堆 %d 处 ｜ 拾漂流瓶 %d 只 ｜ 赠乡邻礼 %d 次" % [int(s.get("dug", 0)), int(s.get("bottles", 0)), int(s.get("gifts", 0))],
+		"",
+		"迎来第 %d 天（%s · 天气：%s）：" % [int(s.get("next_day", 2)), GameState.get_season_name(), String(s.get("next_weather", "晴朗"))],
+		"✨ 新一批发光挖宝土堆、荷塘漂流瓶、今日乡邻点单已刷新，小白猫还叼回了一只神秘礼盒！"
+	]
+	_story_body.text = "\n".join(lines)
+	_story_footer.text = "体力已恢复至 100%，浇过水的菜畦也悄悄长高了一大截！"
+	_story_close_btn.text = "迎接清晨阳光 ▶"
+	_story_modal.visible = true
 
 func _build_bag_drawer() -> void:
 	_bag_panel = PanelContainer.new()
@@ -492,7 +819,7 @@ func _build_bag_drawer() -> void:
 	var head := HBoxContainer.new()
 	vb.add_child(head)
 	var ttl := Label.new()
-	ttl.text = "❖ 农家竹篮 · 菜种切换与乡市售卖"
+	ttl.text = "❖ 农家竹篮 · 应季菜种与乡市售卖"
 	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ttl.add_theme_font_size_override("font_size", 18)
 	ttl.add_theme_color_override("font_color", Color(0.24, 0.16, 0.10))
@@ -529,7 +856,7 @@ func _rebuild_bag() -> void:
 		c.queue_free()
 
 	var seed_hdr := Label.new()
-	seed_hdr.text = "✿ 点击切换随身菜种（当前：%s）：" % GameState.get_item_name(GameState.selected_seed)
+	seed_hdr.text = "✿ 切换随身菜种（当前 %s · 标★为当季旺产+金星率翻倍）：" % GameState.get_season_name()
 	seed_hdr.add_theme_color_override("font_color", Color(0.18, 0.48, 0.28))
 	_bag_list.add_child(seed_hdr)
 
@@ -539,10 +866,12 @@ func _rebuild_bag() -> void:
 	_bag_list.add_child(seed_row)
 	for cid in GameState.CROPS.keys():
 		var sid := String(cid)
+		var in_s := GameState.is_crop_in_season(sid)
 		var b := Button.new()
-		b.text = "%s (%d钱)" % [GameState.get_item_name(sid), int(GameState.CROPS[sid]["seed_cost"])]
+		b.text = "%s%s [%s %d钱]" % ["★" if in_s else "", GameState.get_item_name(sid), GameState.get_crop_season_label(sid), int(GameState.CROPS[sid]["seed_cost"])]
 		var picked := sid == GameState.selected_seed
-		_style_btn(b, Color(0.24, 0.58, 0.36) if picked else Color(0.96, 0.93, 0.85), Color(1.0, 0.98, 0.92) if picked else Color(0.26, 0.17, 0.10), 12)
+		var bg := Color(0.24, 0.58, 0.36) if picked else (Color(0.98, 0.92, 0.72) if in_s else Color(0.96, 0.93, 0.85))
+		_style_btn(b, bg, Color(1.0, 0.98, 0.92) if picked else Color(0.26, 0.17, 0.10), 12)
 		b.pressed.connect(func():
 			SoundSynth.play_ui_tap()
 			GameState.selected_seed = sid
@@ -552,7 +881,7 @@ func _rebuild_bag() -> void:
 		seed_row.add_child(b)
 
 	var inv_hdr := Label.new()
-	inv_hdr.text = "◆ 竹篮鲜货（可卖出换铜钱，或拿去土灶炒菜/送乡邻）："
+	inv_hdr.text = "◆ 竹篮鲜货与古物（可卖出换铜钱，或拿去土灶炒菜 / 送给乡邻涨心级）："
 	inv_hdr.add_theme_color_override("font_color", Color(0.42, 0.26, 0.12))
 	_bag_list.add_child(inv_hdr)
 
@@ -561,7 +890,7 @@ func _rebuild_bag() -> void:
 		if count <= 0:
 			continue
 		var item_id := String(iid)
-		var price := int(GameState.ITEMS.get(item_id, {"sell": 20})["sell"])
+		var price := GameState.get_item_sell_price(item_id)
 		var row := HBoxContainer.new()
 		_bag_list.add_child(row)
 
@@ -625,18 +954,18 @@ func _build_hub_drawer() -> void:
 	)
 	head.add_child(close_b)
 
-	# 4 Sleek Navigation Tabs
+	# 5 Sleek Navigation Tabs (点单 · 乡邻 · 小铺 · 换装 · 图鉴!)
 	var tab_bar := HBoxContainer.new()
-	tab_bar.add_theme_constant_override("separation", 6)
+	tab_bar.add_theme_constant_override("separation", 5)
 	vb.add_child(tab_bar)
-	var tab_titles: Array[String] = ["★ 今日点单", "✿ 小院小铺", "♦ 夏日换装", "❖ 盛夏图鉴"]
+	var tab_titles: Array[String] = ["★ 点单", "♥ 乡邻", "✿ 小铺", "♦ 换装", "❖ 图鉴"]
 	_hub_tab_btns.clear()
 	for ti in range(tab_titles.size()):
 		var tb := Button.new()
 		tb.text = tab_titles[ti]
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.custom_minimum_size = Vector2(0.0, 36.0)
-		tb.add_theme_font_size_override("font_size", 14)
+		tb.add_theme_font_size_override("font_size", 13)
 		var idx := ti
 		tb.pressed.connect(func():
 			SoundSynth.play_ui_tap()
@@ -658,7 +987,7 @@ func _build_hub_drawer() -> void:
 func _open_hub(tab_idx: int = 0) -> void:
 	_more_panel.visible = false
 	_bag_panel.visible = false
-	_hub_tab = clampi(tab_idx, 0, 3)
+	_hub_tab = clampi(tab_idx, 0, 4)
 	_hub_panel.visible = true
 	_rebuild_hub()
 
@@ -668,7 +997,7 @@ func _toggle_hub() -> void:
 	else:
 		var def_tab := 0
 		if not GameState.has_ready_order() and GameState.get_claimable_milestone() > 0:
-			def_tab = 3
+			def_tab = 4
 		_open_hub(def_tab)
 
 func _refresh_hub_if_open() -> void:
@@ -701,11 +1030,96 @@ func _rebuild_hub() -> void:
 	if _hub_tab == 0:
 		_build_orders_tab()
 	elif _hub_tab == 1:
-		_build_shop_tab()
+		_build_villagers_tab()
 	elif _hub_tab == 2:
+		_build_shop_tab()
+	elif _hub_tab == 3:
 		_build_outfits_tab()
 	else:
 		_build_journal_tab()
+
+func _build_villagers_tab() -> void:
+	var hdr := Label.new()
+	hdr.text = "全村情谊羁绊：%d / 20 ♥（与乡邻聊天或赠予偏爱礼物涨心级，2♥ / 3♥ / 5♥ 解锁多阶段剧情与永久加成！）" % GameState.get_total_hearts()
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr.add_theme_font_size_override("font_size", 13)
+	hdr.add_theme_color_override("font_color", Color(0.20, 0.48, 0.28))
+	_hub_content.add_child(hdr)
+
+	for nid in ["grandma_wang", "postman_ming", "painter_lin"]:
+		var prof: Dictionary = GameState.VILLAGER_PROFILES[nid]
+		var pts := int(GameState.npc_points.get(nid, 0))
+		var hearts := GameState.get_npc_hearts(nid)
+		var card := _make_hub_card(Color(0.95, 0.97, 0.91, 0.96) if hearts >= 2 else Color(0.97, 0.94, 0.86, 0.96))
+		_hub_content.add_child(card)
+
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 10)
+		card.add_child(hb)
+
+		var pkey := String(prof["portrait"])
+		if world and world.portrait_tex.has(pkey):
+			var tr := TextureRect.new()
+			tr.texture = world.portrait_tex[pkey]
+			tr.custom_minimum_size = Vector2(58.0, 74.0)
+			tr.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			hb.add_child(tr)
+
+		var lv := VBoxContainer.new()
+		lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lv.add_theme_constant_override("separation", 3)
+		hb.add_child(lv)
+
+		var nm := Label.new()
+		var t_ok := "已聊✓" if bool(GameState.npc_talked_today.get(nid, false)) else "未聊"
+		var g_ok := "已赠✓" if bool(GameState.npc_gifted_today.get(nid, false)) else "可赠礼"
+		nm.text = "%s · %s  %s (%d/100)  [%s · %s]" % [String(prof["name"]), String(prof["role"]), _hearts_str(hearts), pts, t_ok, g_ok]
+		nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nm.add_theme_font_size_override("font_size", 14)
+		nm.add_theme_color_override("font_color", Color(0.22, 0.14, 0.08))
+		lv.add_child(nm)
+
+		var fav := Label.new()
+		fav.text = "★ 偏爱礼物：%s" % String(prof["fav_hint"])
+		fav.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fav.add_theme_font_size_override("font_size", 12)
+		fav.add_theme_color_override("font_color", Color(0.66, 0.36, 0.08))
+		lv.add_child(fav)
+
+		var perks: Dictionary = prof["perks"]
+		var p_parts: Array[String] = []
+		for req_h in [2, 3, 5]:
+			var mark := "✓" if hearts >= req_h else "○"
+			p_parts.append("%s%d♥ %s" % [mark, req_h, String(perks[req_h])])
+		var pk_lbl := Label.new()
+		pk_lbl.text = "\n".join(p_parts)
+		pk_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		pk_lbl.add_theme_font_size_override("font_size", 12)
+		pk_lbl.add_theme_color_override("font_color", Color(0.32, 0.38, 0.24))
+		lv.add_child(pk_lbl)
+
+	# Little White Cat card!
+	var ch := GameState.get_npc_hearts("cat_white")
+	var cat_card := _make_hub_card(Color(0.99, 0.95, 0.86, 0.96))
+	_hub_content.add_child(cat_card)
+	var clv := VBoxContainer.new()
+	clv.add_theme_constant_override("separation", 3)
+	cat_card.add_child(clv)
+	var cnm := Label.new()
+	cnm.text = "小白猫 · 巡村寻宝小搭档  %s（亲密度 %d）%s" % [
+		_hearts_str(ch), GameState.cat_affection, "  ★ 头顶有神秘礼盒待拆！" if GameState.cat_gift_ready else ""
+	]
+	cnm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cnm.add_theme_font_size_override("font_size", 14)
+	cnm.add_theme_color_override("font_color", Color(0.24, 0.14, 0.08))
+	clv.add_child(cnm)
+	var cdesc := Label.new()
+	cdesc.text = "★ 最爱：咸香腊鱼干（竹架晒鲫鱼可得）。每天清晨小白会出门巡村叼回一只神秘礼盒，亲密度与猫窝越高，带回古物与铜钱越丰厚！"
+	cdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cdesc.add_theme_font_size_override("font_size", 12)
+	cdesc.add_theme_color_override("font_color", Color(0.42, 0.30, 0.20))
+	clv.add_child(cdesc)
 
 func _build_orders_tab() -> void:
 	var done_cnt := GameState.get_completed_daily_orders_count()
@@ -926,7 +1340,7 @@ func _build_journal_tab() -> void:
 	_hub_content.add_child(top_hb)
 
 	var hdr := Label.new()
-	hdr.text = "盛夏手账收录进度：%d / %d（每收集 5 条领 +100 铜钱嘉奖！）" % [disc_cnt, total_cnt]
+	hdr.text = "盛夏全图鉴进度：%d / %d（每收集 5 条领 +120 铜钱嘉奖！）" % [disc_cnt, total_cnt]
 	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hdr.add_theme_font_size_override("font_size", 13)
@@ -936,7 +1350,7 @@ func _build_journal_tab() -> void:
 	var claim_m := GameState.get_claimable_milestone()
 	if claim_m > 0:
 		var cb := Button.new()
-		cb.text = "领满 %d 条 +100钱" % claim_m
+		cb.text = "领满 %d 条 +120钱" % claim_m
 		cb.custom_minimum_size = Vector2(138.0, 34.0)
 		cb.add_theme_font_size_override("font_size", 13)
 		_style_btn(cb, Color(0.88, 0.62, 0.18), Color(1.0, 0.99, 0.92), 12)
@@ -1068,24 +1482,45 @@ func _on_prompt_updated(label_text: String, can_act: bool, mode_str: String, sho
 
 func _refresh_top_bar() -> void:
 	if _status_label:
-		_status_label.text = "第%d天 · %s · %s  |  %d铜钱  |  ♥%d" % [
+		var st_txt := "第%d天 · %s · %s  |  %d铜钱  |  ♥%d" % [
 			GameState.day_count,
 			GameState.get_season_name(),
 			GameState.get_time_string(),
 			GameState.coins,
-			GameState.cat_affection
+			GameState.get_total_hearts()
 		]
+		if st_txt != _last_status_txt:
+			_last_status_txt = st_txt
+			_status_label.text = st_txt
 	if _stamina_bar:
-		_stamina_bar.value = GameState.stamina
+		var st_i := int(round(GameState.stamina))
+		if st_i != _last_stamina_i:
+			_last_stamina_i = st_i
+			_stamina_bar.value = GameState.stamina
 	if _hub_btn:
-		var alert := GameState.has_ready_order() or GameState.get_claimable_milestone() > 0
-		_hub_btn.text = "★ 可领!" if alert else "★ 手账"
-		_style_btn(
-			_hub_btn,
-			Color(0.95, 0.80, 0.36, 0.96) if alert else Color(0.99, 0.97, 0.90, 0.90),
-			Color(0.32, 0.16, 0.04) if alert else Color(0.42, 0.24, 0.08),
-			18
-		)
+		var alert_i := 1 if (GameState.has_ready_order() or GameState.get_claimable_milestone() > 0) else 0
+		if alert_i != _last_hub_alert:
+			_last_hub_alert = alert_i
+			var alert := (alert_i == 1)
+			_hub_btn.text = "★ 可领!" if alert else "★ 手账"
+			_style_btn(
+				_hub_btn,
+				Color(0.95, 0.80, 0.36, 0.96) if alert else Color(0.99, 0.97, 0.90, 0.90),
+				Color(0.32, 0.16, 0.04) if alert else Color(0.42, 0.24, 0.08),
+				18
+			)
+	if _goal_btn:
+		var g := GameState.get_active_goal()
+		var done := bool(g.get("done", false)) and GameState.chapter_idx < 6
+		var gsig := "%d|%d|%d|%s" % [GameState.chapter_idx, int(g["cur"]), int(g["target"]), "1" if done else "0"]
+		if gsig != _last_goal_sig:
+			_last_goal_sig = gsig
+			if done:
+				_goal_btn.text = "★ %s 达成！点此领 +%d 铜钱" % [String(g["chapter"]), int(g["reward"])]
+				_style_btn(_goal_btn, Color(0.96, 0.82, 0.36, 0.95), Color(0.30, 0.15, 0.03), 14)
+			else:
+				_goal_btn.text = "◆ %s (%d/%d)\n   %s" % [String(g["chapter"]), int(g["cur"]), int(g["target"]), String(g["desc"])]
+				_style_btn(_goal_btn, Color(0.99, 0.96, 0.87, 0.88), Color(0.28, 0.18, 0.10), 14)
 
 func _show_toast(msg: String) -> void:
 	if _toast_lbl:
@@ -1103,7 +1538,7 @@ func _reset_all_touches() -> void:
 		world.joy_input = Vector2.ZERO
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _sleep_phase > 0 or _minigames.visible or _dialogue_panel.visible or _bag_panel.visible or _hub_panel.visible:
+	if _sleep_phase > 0 or _minigames.visible or _dialogue_panel.visible or _bag_panel.visible or _hub_panel.visible or (_story_modal and _story_modal.visible):
 		if _joy_touch_id != -1 or not _touches.is_empty():
 			_reset_all_touches()
 		return
@@ -1226,15 +1661,26 @@ func _process(delta: float) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	if vp.distance_to(_last_vp_size) > 4.0:
 		_apply_safe_area()
-	_refresh_top_bar()
-	var modal_open := (_sleep_phase > 0) or _minigames.visible or _dialogue_panel.visible or _hub_panel.visible or _bag_panel.visible
-	var rc := get_node_or_null("RightControls") as Control
-	if rc:
-		rc.visible = not modal_open
-	if _joy:
+	if _reset_confirm_t > 0.0:
+		_reset_confirm_t = maxf(0.0, _reset_confirm_t - delta)
+		if _reset_confirm_t <= 0.0 and _reset_btn:
+			_reset_btn.text = "↺ 重开旧院新档"
+	_top_bar_acc += delta
+	if _top_bar_acc >= 0.25:
+		_top_bar_acc = 0.0
+		_refresh_top_bar()
+	var story_open := (_story_modal != null and _story_modal.visible)
+	var modal_open := (_sleep_phase > 0) or _minigames.visible or _dialogue_panel.visible or _hub_panel.visible or _bag_panel.visible or story_open
+	if _right_controls and _right_controls.visible == modal_open:
+		_right_controls.visible = not modal_open
+	if _joy and _joy.visible == modal_open:
 		_joy.visible = not modal_open
+	if _goal_btn and _goal_btn.visible == modal_open:
+		_goal_btn.visible = not modal_open
 	if _prompt_pill:
-		_prompt_pill.visible = (not modal_open) and (_prompt_pill.text != "")
+		var want_p := (not modal_open) and (_prompt_pill.text != "")
+		if _prompt_pill.visible != want_p:
+			_prompt_pill.visible = want_p
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_lbl:
@@ -1267,8 +1713,9 @@ func _process(delta: float) -> void:
 				_sleep_overlay.color = Color(0.05, 0.08, 0.16, 1.0)
 				_sleep_phase = 0
 				_sleep_t = 0.0
+				_show_pending_day_summary()
 		return
-	if Input.is_action_just_pressed("interact") and not _minigames.visible and not _dialogue_panel.visible and not _hub_panel.visible:
+	if Input.is_action_just_pressed("interact") and not modal_open:
 		world.perform_primary_action()
-	if Input.is_action_just_pressed("jump") and not _minigames.visible and not _dialogue_panel.visible and not _hub_panel.visible:
+	if Input.is_action_just_pressed("jump") and not modal_open:
 		world.trigger_jump_or_horn()

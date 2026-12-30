@@ -187,6 +187,16 @@ var _drying_glow_acc: float = 0.0
 var _anim_t: float = 0.0
 var _current_target: Dictionary = {}
 
+# Mobile Thermal & Performance Throttles + Quality Preset (0=超省电45帧, 1=流畅省电60帧, 2=高清60帧)
+var quality_mode: int = 2
+var _day_night_acc: float = 0.0
+var _prompt_acc: float = 0.0
+var _last_prompt_sig: String = ""
+var _last_weather_sig: String = ""
+var _shared_steam_mesh: SphereMesh
+var _flake_mat: StandardMaterial3D
+var _flake_mesh: QuadMesh
+
 # v6.2 + v6.3 Interactive Courtyard Decorations, Swimming Koi & Live Perks!
 var decor_nodes: Dictionary = {}
 var decor_chime_pivot: Node3D
@@ -200,6 +210,13 @@ var _chime_stamina_cd: float = 0.0
 var _wash_stamina_cd: float = 0.0
 var arch_light: OmniLight3D
 var koi_fish: Array[Dictionary] = []
+
+# v7.0 Stardew-Style Overgrown Courtyard Debris, Daily Glowing Dig Mounds, Drift Bottles & Cat Gift Halo!
+var _world_events_root: Node3D
+var yard_debris_nodes: Array[Node3D] = []
+var dig_spot_nodes: Array[Dictionary] = []
+var bottle_nodes: Array[Dictionary] = []
+var cat_gift_halo: Node3D
 
 # Smooth sliding obstacle circles (x, z, radius) — snugger so walking never feels sticky!
 var obstacles: Array[Vector3] = [
@@ -217,6 +234,17 @@ func _ready() -> void:
 	for p in ["npc_grandma.png", "npc_postman.png", "npc_painter.png"]:
 		portrait_tex[p] = load("res://assets/portraits/" + p)
 
+	# Default to cool Retina-optimized 60fps mode on iOS/Android; native 1.0x on desktop
+	quality_mode = 1 if (OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("mobile")) else 2
+	var pq := OS.get_environment("PREVIEW_QUALITY")
+	if pq != "":
+		quality_mode = clampi(int(pq), 0, 2)
+	_shared_steam_mesh = SphereMesh.new()
+	_shared_steam_mesh.radius = 0.055
+	_shared_steam_mesh.height = 0.16
+	_shared_steam_mesh.radial_segments = 6
+	_shared_steam_mesh.rings = 4
+
 	mat_lib = MaterialLib3D.new()
 	_preload_crop_scenes()
 	_build_sky_and_lighting()
@@ -226,14 +254,52 @@ func _ready() -> void:
 	_build_foliage_and_trees()
 	_build_garden_plots()
 	_build_vehicles_and_cast()
+	_build_stardew_world_events()
 	_build_player_and_camera()
 	_build_ambient_particles()
 	refresh_decor("")
 	refresh_hero_outfit()
 	GameState.decor_changed.connect(func(did: String): refresh_decor(did))
 	GameState.outfit_changed.connect(func(_oid: String): refresh_hero_outfit())
+	GameState.world_events_changed.connect(_refresh_world_events)
+	_apply_quality_preset()
 	_apply_preview_camera_if_requested()
 	_update_day_night_and_season(true)
+
+func get_quality_label() -> String:
+	if quality_mode == 0:
+		return "画质：超省电"
+	elif quality_mode == 1:
+		return "画质：流畅省电"
+	return "画质：原生高清"
+
+func cycle_quality_mode() -> String:
+	quality_mode = (quality_mode + 1) % 3
+	_apply_quality_preset()
+	if quality_mode == 0:
+		return "已切换「超省电」模式（45帧 + 低功耗渲染，长时间游玩更凉爽）"
+	elif quality_mode == 1:
+		return "已切换「流畅省电」模式（60帧 + 视网膜智能缩放，顺滑不烫手）"
+	return "已切换「原生高清」模式（60帧 + 原生分辨率）"
+
+func _apply_quality_preset() -> void:
+	var vp := get_viewport()
+	if not vp:
+		return
+	if quality_mode == 0:
+		Engine.max_fps = 45
+		vp.scaling_3d_scale = 0.72
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+	elif quality_mode == 1:
+		Engine.max_fps = 60
+		vp.scaling_3d_scale = 0.78
+		vp.msaa_3d = Viewport.MSAA_2X
+	else:
+		Engine.max_fps = 60
+		vp.scaling_3d_scale = 1.0
+		vp.msaa_3d = Viewport.MSAA_2X
+	if env_res:
+		_update_day_night_and_season(false)
 
 func _preload_crop_scenes() -> void:
 	for cid in ["bokchoy", "cabbage", "scallion", "eggplant", "tomato", "watermelon"]:
@@ -241,13 +307,13 @@ func _preload_crop_scenes() -> void:
 	for did in ["chilled_watermelon", "carp_soup", "scallion_pancake", "braised_eggplant", "garlic_crayfish"]:
 		dish_scenes[did] = load("res://assets/models3d/dish_" + did + ".glb")
 
-func _spawn_glb(fname: String, pos: Vector3, rot_y: float = 0.0, sc: float = 1.0, parent_node: Node = null) -> Node3D:
+func _spawn_glb(fname: String, pos: Vector3, rot_y: float = 0.0, sc: float = 1.0, parent_node: Node = null, use_outline: bool = true, cast_shadows: bool = true) -> Node3D:
 	var scene := load("res://assets/models3d/" + fname) as PackedScene
 	var inst := scene.instantiate() as Node3D
 	inst.position = pos
 	inst.rotation.y = rot_y
 	inst.scale = Vector3(sc, sc, sc)
-	mat_lib.apply_materials_to_glb(inst)
+	mat_lib.apply_materials_to_glb(inst, use_outline, cast_shadows)
 	if parent_node:
 		parent_node.add_child(inst)
 	else:
@@ -402,8 +468,15 @@ func _build_sky_and_lighting() -> void:
 	# Disable harsh daytime bloom (dynamically enabled softly ONLY at dusk/night for warm lattice windows & lanterns!)
 	env_res.glow_enabled = false
 	env_res.glow_hdr_threshold = 1.28
-	env_res.glow_intensity = 0.20
+	env_res.glow_intensity = 0.22
 	env_res.glow_bloom = 0.04
+	env_res.set_glow_level(0, 0.0)
+	env_res.set_glow_level(1, 0.9)
+	env_res.set_glow_level(2, 0.5)
+	env_res.set_glow_level(3, 0.0)
+	env_res.set_glow_level(4, 0.0)
+	env_res.set_glow_level(5, 0.0)
+	env_res.set_glow_level(6, 0.0)
 
 	env_node = WorldEnvironment.new()
 	env_node.environment = env_res
@@ -413,18 +486,21 @@ func _build_sky_and_lighting() -> void:
 	sun_light.light_energy = 1.06
 	sun_light.light_color = Color(1.0, 0.91, 0.72)
 	sun_light.shadow_enabled = true
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun_light.directional_shadow_blend_splits = false
 	sun_light.shadow_bias = 0.04
 	sun_light.shadow_normal_bias = 1.15
-	sun_light.directional_shadow_max_distance = 78.0
+	sun_light.directional_shadow_max_distance = 40.0
 	sun_light.rotation_degrees = Vector3(-36.0, -32.0, 0.0)
 	add_child(sun_light)
 
-	# Warm evening/night porch & courtyard lights
+	# Warm evening/night porch & courtyard lights (kept visible=false during sunlit daytime to avoid wasted light passes!)
 	porch_light = OmniLight3D.new()
 	porch_light.position = Vector3(0.4, 2.5, -5.0)
 	porch_light.light_color = Color(1.0, 0.76, 0.36)
 	porch_light.omni_range = 13.5
 	porch_light.light_energy = 0.0
+	porch_light.visible = false
 	add_child(porch_light)
 
 	bench_light = OmniLight3D.new()
@@ -432,18 +508,20 @@ func _build_sky_and_lighting() -> void:
 	bench_light.light_color = Color(1.0, 0.78, 0.42)
 	bench_light.omni_range = 10.5
 	bench_light.light_energy = 0.0
+	bench_light.visible = false
 	add_child(bench_light)
 
 	hearth_light = OmniLight3D.new()
 	hearth_light.position = Vector3(3.15, 0.72, -5.72)
 	hearth_light.light_color = Color(1.0, 0.48, 0.14)
 	hearth_light.omni_range = 5.2
-	hearth_light.light_energy = 0.55
+	hearth_light.light_energy = 0.0
+	hearth_light.visible = false
 	add_child(hearth_light)
 
 func _build_terrain_and_water() -> void:
-	# Smooth sculpted 96x96 heightfield terrain mesh with 4-layer splat vertex colors!
-	var grid_n := 96
+	# Smooth sculpted 64x64 heightfield terrain mesh with 4-layer splat vertex colors (2.25x fewer mobile vertices!)
+	var grid_n := 64
 	var size := WORLD_HALF * 2.0
 	var step := size / float(grid_n)
 	var st := SurfaceTool.new()
@@ -497,11 +575,11 @@ func _build_terrain_and_water() -> void:
 	terrain_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(terrain_mi)
 
-	# Reflective Animated Turquoise Lotus Lake Plane!
+	# Reflective Animated Turquoise Lotus Lake Plane (22x26 = 4.7x fewer vertices, identical gentle waves!)
 	var wm := PlaneMesh.new()
 	wm.size = Vector2(56.0, 68.0)
-	wm.subdivide_width = 48
-	wm.subdivide_depth = 56
+	wm.subdivide_width = 22
+	wm.subdivide_depth = 26
 	water_mesh = MeshInstance3D.new()
 	water_mesh.mesh = wm
 	water_mesh.position = Vector3(22.0, WATER_Y, 4.0)
@@ -524,18 +602,18 @@ func _build_architecture_and_props() -> void:
 	refresh_table_dishes()
 	var dry_n := _spawn_glb("drying_pergola.glb", DRYING_POS, 0.14, 1.05)
 	_add_contact_shadow(dry_n, 2.55, 1.75, 0.40, Vector3(0.0, 0.0, 0.0))
-	_spawn_glb("wooden_dock.glb", Vector3(7.6, -0.42, -0.4), PI * 0.5, 1.05)
+	_spawn_glb("wooden_dock.glb", Vector3(7.6, -0.42, -0.4), PI * 0.5, 1.05, null, true, false)
 	var bnc_n := _spawn_glb("stone_bench.glb", Vector3(4.4, 0.0, 3.8), -PI * 0.42, 1.05)
 	_add_contact_shadow(bnc_n, 1.32, 0.66, 0.54)
-	var jar1 := _spawn_glb("water_jar.glb", Vector3(4.5, 0.0, 6.2), 0.0, 1.15)
+	var jar1 := _spawn_glb("water_jar.glb", Vector3(4.5, 0.0, 6.2), 0.0, 1.15, null, true, false)
 	_add_contact_shadow(jar1, 0.65, 0.65, 0.48)
-	var jar2 := _spawn_glb("water_jar.glb", Vector3(-6.2, 0.0, 15.2), 0.6, 1.05)
+	var jar2 := _spawn_glb("water_jar.glb", Vector3(-6.2, 0.0, 15.2), 0.6, 1.05, null, false, false)
 	_add_contact_shadow(jar2, 0.62, 0.62, 0.46)
-	var wb_n := _spawn_glb("wheelbarrow.glb", Vector3(4.6, 0.0, 8.8), -0.85, 1.10)
+	var wb_n := _spawn_glb("wheelbarrow.glb", Vector3(4.6, 0.0, 8.8), -0.85, 1.10, null, true, false)
 	_add_contact_shadow(wb_n, 0.85, 0.58, 0.44)
 
 	# 3. Scenic Arched Jiangnan Village Stone Bridge across the northern stream!
-	_spawn_glb("stone_bridge.glb", Vector3(-2.0, -0.25, -22.2), 0.06, 1.15)
+	_spawn_glb("stone_bridge.glb", Vector3(-2.0, -0.25, -22.2), 0.06, 1.15, null, false, false)
 
 	# 4. Rustic Swaying Clothesline by the left yard & camphor tree (matching photo-1.jpg!)
 	var cl_root := Node3D.new()
@@ -544,20 +622,22 @@ func _build_architecture_and_props() -> void:
 	add_child(cl_root)
 
 	var pole_m := CylinderMesh.new()
-	pole_m.top_radius = 0.045; pole_m.bottom_radius = 0.055; pole_m.height = 2.05
+	pole_m.top_radius = 0.045; pole_m.bottom_radius = 0.055; pole_m.height = 2.05; pole_m.radial_segments = 8
 	for px in [-2.2, 2.2]:
 		var pmi := MeshInstance3D.new()
 		pmi.mesh = pole_m
 		pmi.position = Vector3(px, 1.0, 0.0)
 		pmi.material_override = mat_lib.mats["mat_bamboo_pole"]
+		pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cl_root.add_child(pmi)
 	var line_m := CylinderMesh.new()
-	line_m.top_radius = 0.012; line_m.bottom_radius = 0.012; line_m.height = 4.45
+	line_m.top_radius = 0.012; line_m.bottom_radius = 0.012; line_m.height = 4.45; line_m.radial_segments = 5
 	var lmi := MeshInstance3D.new()
 	lmi.mesh = line_m
 	lmi.position = Vector3(0.0, 1.88, 0.0)
 	lmi.rotation.z = PI * 0.5
 	lmi.material_override = mat_lib.mats["mat_rope"]
+	lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cl_root.add_child(lmi)
 
 	var shirt_tints: Array[Color] = [
@@ -573,31 +653,31 @@ func _build_architecture_and_props() -> void:
 		sm.mesh = shirt_quad
 		sm.position = Vector3(0.0, -0.44, 0.0)
 		sm.material_override = mat_lib.make_foliage_card_mat("card_laundry_shirt.png", 1, 0.06, shirt_tints[i])
+		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		pivot.add_child(sm)
 		cl_root.add_child(pivot)
 		laundry_items.append(pivot)
 
-	# 5. Rustic Style-4 Cobblestone Courtyard Walls & Wooden Picket Fence framing the dirt lane & garden!
+	# 5. Batched Wooden Picket Fence (2 MultiMesh draw calls instead of 19!)
+	var wood_no_out := mat_lib._get_no_outline_variant(mat_lib.mats["mat_wood"])
 	var post_m := CylinderMesh.new()
-	post_m.top_radius = 0.05; post_m.bottom_radius = 0.06; post_m.height = 0.92
+	post_m.top_radius = 0.05; post_m.bottom_radius = 0.06; post_m.height = 0.92; post_m.radial_segments = 8
 	var rail_m := BoxMesh.new()
 	rail_m.size = Vector3(0.07, 0.08, 2.3)
+	var fpost_mm := MultiMesh.new(); fpost_mm.transform_format = MultiMesh.TRANSFORM_3D; fpost_mm.mesh = post_m; fpost_mm.instance_count = 7
+	var frail_mm := MultiMesh.new(); frail_mm.transform_format = MultiMesh.TRANSFORM_3D; frail_mm.mesh = rail_m; frail_mm.instance_count = 12
+	var r_idx := 0
 	for i in range(7):
 		var fz := 0.5 + float(i) * 2.2
 		var fx := -11.4
 		var fy := get_terrain_height(fx, fz)
-		var pm := MeshInstance3D.new()
-		pm.mesh = post_m
-		pm.position = Vector3(fx, fy + 0.45, fz)
-		pm.material_override = mat_lib.mats["mat_wood"]
-		add_child(pm)
+		fpost_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(fx, fy + 0.45, fz)))
 		if i < 6:
 			for ry in [0.32, 0.68]:
-				var rm := MeshInstance3D.new()
-				rm.mesh = rail_m
-				rm.position = Vector3(fx, fy + ry, fz + 1.1)
-				rm.material_override = mat_lib.mats["mat_wood"]
-				add_child(rm)
+				frail_mm.set_instance_transform(r_idx, Transform3D(Basis.IDENTITY, Vector3(fx, fy + ry, fz + 1.1)))
+				r_idx += 1
+	var fpost_mmi := MultiMeshInstance3D.new(); fpost_mmi.multimesh = fpost_mm; fpost_mmi.material_override = wood_no_out; add_child(fpost_mmi)
+	var frail_mmi := MultiMeshInstance3D.new(); frail_mmi.multimesh = frail_mm; frail_mmi.material_override = wood_no_out; add_child(frail_mmi)
 
 	# Low rustic cobblestone masonry garden walls with stone coping (iconic Style-4 courtyard perimeter!)
 	var wall_specs: Array[Array] = [
@@ -609,10 +689,10 @@ func _build_architecture_and_props() -> void:
 		var wp: Vector3 = ws[0]
 		var wdim: Vector3 = ws[1]
 		var wy := get_terrain_height(wp.x, wp.z)
-		var wm := BoxMesh.new()
-		wm.size = wdim
+		var wm_w := BoxMesh.new()
+		wm_w.size = wdim
 		var wmi := MeshInstance3D.new()
-		wmi.mesh = wm
+		wmi.mesh = wm_w
 		wmi.position = Vector3(wp.x, wy + wdim.y * 0.48, wp.z)
 		wmi.material_override = mat_lib.mats["mat_cobble"]
 		add_child(wmi)
@@ -622,6 +702,7 @@ func _build_architecture_and_props() -> void:
 		cmi.mesh = cap
 		cmi.position = Vector3(wp.x, wy + wdim.y + 0.02, wp.z)
 		cmi.material_override = mat_lib.mats["mat_stone"]
+		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(cmi)
 
 	# Rustic timber village gate pillars flanking the west dirt lane exit!
@@ -633,20 +714,21 @@ func _build_architecture_and_props() -> void:
 		gmi.material_override = mat_lib.mats["mat_dark_wood"]
 		add_child(gmi)
 
-	# 6. Iconic Style-4 Rural Wooden Utility Poles + Crossarms + Ceramic Insulators + Real 3D Sagging Power Lines!
+	# 6. Iconic Style-4 Rural Wooden Utility Poles + Single-Draw-Call Batched 3D Sagging Power Lines!
 	var pole_pts: Array[Vector2] = [
 		Vector2(-15.6, -11.5),
 		Vector2(-9.8, -20.5),
 		Vector2(4.4, -21.6),
 		Vector2(17.8, -18.2)
 	]
+	var darkw_no_out := mat_lib._get_no_outline_variant(mat_lib.mats["mat_dark_wood"])
 	var upole := CylinderMesh.new()
-	upole.top_radius = 0.085; upole.bottom_radius = 0.135; upole.height = 7.4
+	upole.top_radius = 0.085; upole.bottom_radius = 0.135; upole.height = 7.4; upole.radial_segments = 8
 	var xarm := BoxMesh.new(); xarm.size = Vector3(1.55, 0.11, 0.11)
 	var brace := BoxMesh.new(); brace.size = Vector3(0.58, 0.055, 0.055)
-	var insul := CylinderMesh.new(); insul.top_radius = 0.055; insul.bottom_radius = 0.068; insul.height = 0.14
+	var insul := CylinderMesh.new(); insul.top_radius = 0.055; insul.bottom_radius = 0.068; insul.height = 0.14; insul.radial_segments = 6
 	var insul_mat := StandardMaterial3D.new(); insul_mat.albedo_color = Color(0.88, 0.87, 0.82); insul_mat.roughness = 0.4
-	var xformer := CylinderMesh.new(); xformer.top_radius = 0.22; xformer.bottom_radius = 0.22; xformer.height = 0.72
+	var xformer := CylinderMesh.new(); xformer.top_radius = 0.22; xformer.bottom_radius = 0.22; xformer.height = 0.72; xformer.radial_segments = 8
 	var xformer_mat := StandardMaterial3D.new(); xformer_mat.albedo_color = Color(0.34, 0.37, 0.39); xformer_mat.roughness = 0.65
 
 	var wire_anchors_l: Array[Vector3] = []
@@ -667,34 +749,32 @@ func _build_architecture_and_props() -> void:
 		add_child(pnode)
 
 		var up := MeshInstance3D.new(); up.mesh = upole; up.position = Vector3(0, 3.65, 0)
-		up.material_override = mat_lib.mats["mat_dark_wood"]; pnode.add_child(up)
+		up.material_override = darkw_no_out; up.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pnode.add_child(up)
 		var xa := MeshInstance3D.new(); xa.mesh = xarm; xa.position = Vector3(0, 6.72, 0)
-		xa.material_override = mat_lib.mats["mat_wood"]; pnode.add_child(xa)
+		xa.material_override = wood_no_out; xa.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pnode.add_child(xa)
 		for side in [-1.0, 1.0]:
 			var br := MeshInstance3D.new(); br.mesh = brace
 			br.position = Vector3(side * 0.26, 6.42, 0)
 			br.rotation.z = side * 0.75
-			br.material_override = mat_lib.mats["mat_dark_wood"]; pnode.add_child(br)
+			br.material_override = darkw_no_out; br.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pnode.add_child(br)
 		for ix in [-0.62, 0.0, 0.62]:
 			var im := MeshInstance3D.new(); im.mesh = insul; im.position = Vector3(ix, 6.84, 0)
-			im.material_override = insul_mat; pnode.add_child(im)
+			im.material_override = insul_mat; im.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pnode.add_child(im)
 		if idx == 2:
 			var xf := MeshInstance3D.new(); xf.mesh = xformer; xf.position = Vector3(0.26, 5.55, 0)
-			xf.material_override = xformer_mat; pnode.add_child(xf)
+			xf.material_override = xformer_mat; xf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; pnode.add_child(xf)
 
 		var xf_global := Transform3D(Basis(Vector3.UP, pole_yaw), Vector3(upos.x, uh, upos.y))
 		wire_anchors_l.append(xf_global * Vector3(-0.62, 6.90, 0.0))
 		wire_anchors_r.append(xf_global * Vector3( 0.62, 6.90, 0.0))
 
-	# Real 3D sagging catenary dark-sepia power lines between every pair of utility poles!
-	var wire_mat := StandardMaterial3D.new()
-	wire_mat.albedo_color = Color(0.18, 0.15, 0.13)
-	wire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Single MultiMeshInstance3D for ALL sagging catenary power lines (1 draw call instead of 60!)
+	var wire_xforms: Array[Transform3D] = []
 	for anchors in [wire_anchors_l, wire_anchors_r]:
 		for i in range(anchors.size() - 1):
 			var p0: Vector3 = anchors[i]
 			var p1: Vector3 = anchors[i + 1]
-			var segs := 10
+			var segs := 8
 			for s in range(segs):
 				var t0 := float(s) / float(segs)
 				var t1 := float(s + 1) / float(segs)
@@ -705,19 +785,27 @@ func _build_architecture_and_props() -> void:
 				var seg_len := diff.length()
 				if seg_len < 0.01:
 					continue
-				var wm := CylinderMesh.new()
-				wm.top_radius = 0.022; wm.bottom_radius = 0.022; wm.height = seg_len + 0.02
-				wm.radial_segments = 5
-				var wmi := MeshInstance3D.new()
-				wmi.mesh = wm
-				wmi.material_override = wire_mat
-				wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				var up_dir := diff / seg_len
 				var ref_v := Vector3.UP if absf(up_dir.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
 				var rx := up_dir.cross(ref_v).normalized()
 				var rz := rx.cross(up_dir).normalized()
-				wmi.transform = Transform3D(Basis(rx, up_dir, rz), mid)
-				add_child(wmi)
+				wire_xforms.append(Transform3D(Basis(rx, up_dir * (seg_len + 0.02), rz), mid))
+	var wire_cyl := CylinderMesh.new()
+	wire_cyl.top_radius = 0.022; wire_cyl.bottom_radius = 0.022; wire_cyl.height = 1.0; wire_cyl.radial_segments = 4
+	var wire_mat := StandardMaterial3D.new()
+	wire_mat.albedo_color = Color(0.18, 0.15, 0.13)
+	wire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var wire_mm := MultiMesh.new()
+	wire_mm.transform_format = MultiMesh.TRANSFORM_3D
+	wire_mm.mesh = wire_cyl
+	wire_mm.instance_count = wire_xforms.size()
+	for wi in range(wire_xforms.size()):
+		wire_mm.set_instance_transform(wi, wire_xforms[wi])
+	var wire_mmi := MultiMeshInstance3D.new()
+	wire_mmi.multimesh = wire_mm
+	wire_mmi.material_override = wire_mat
+	wire_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wire_mmi)
 
 	# 7. Towering Hand-Painted Style-4 Golden-Cream Summer Cumulus Clouds crowning the 360-degree horizon!
 	var cloud_specs: Array[Array] = [
@@ -752,13 +840,13 @@ func _build_courtyard_decor() -> void:
 	_add_contact_shadow(nb, 1.05, 0.56, 0.42)
 
 	# 1. Woven Cat Bed & Ceramic Fish Bowls beside the Stone Table
-	var cb := _spawn_glb("decor_cat_bed.glb", Vector3(1.55, 0.0, 4.75), -0.65, 1.06)
+	var cb := _spawn_glb("decor_cat_bed.glb", Vector3(1.55, 0.0, 4.75), -0.65, 1.06, null, true, false)
 	_add_contact_shadow(cb, 0.78, 0.68, 0.40)
 	cb.visible = false
 	decor_nodes["cat_bed"] = cb
 
 	# 2. Curved Bamboo Porcelain Wind Chime Stand by the lotus shore
-	var wc := _spawn_glb("decor_wind_chime.glb", Vector3(4.35, 0.0, 2.35), -1.10, 1.05)
+	var wc := _spawn_glb("decor_wind_chime.glb", Vector3(4.35, 0.0, 2.35), -1.10, 1.05, null, true, false)
 	_add_contact_shadow(wc, 0.48, 0.48, 0.36)
 	decor_chime_pivot = wc.find_child("ChimePivot", true, false) as Node3D
 	wc.visible = false
@@ -771,6 +859,7 @@ func _build_courtyard_decor() -> void:
 	arch_light.light_color = Color(1.0, 0.76, 0.38)
 	arch_light.omni_range = 10.5
 	arch_light.light_energy = 0.0
+	arch_light.visible = false
 	la.add_child(arch_light)
 	la.visible = false
 	decor_nodes["lantern_arch"] = la
@@ -793,7 +882,7 @@ func _build_courtyard_decor() -> void:
 	decor_nodes["wooden_swing"] = ws
 
 	# 6. Bamboo Mountain-Spring Automatic Garden Irrigator (Shishi-odoshi!) at head of plots!
-	var bf := _spawn_glb("decor_bamboo_fountain.glb", Vector3(-6.80, 0.0, 4.05), 0.0, 1.12)
+	var bf := _spawn_glb("decor_bamboo_fountain.glb", Vector3(-6.80, 0.0, 4.05), 0.0, 1.12, null, true, false)
 	_add_contact_shadow(bf, 0.72, 0.72, 0.42)
 	decor_fountain_pivot = bf.find_child("PivotArm", true, false) as Node3D
 	bf.visible = false
@@ -811,7 +900,7 @@ func _build_courtyard_decor() -> void:
 		Vector3(12.6, WATER_Y - 0.02, -5.0)
 	]
 	for ki in range(koi_centers.size()):
-		var kn := _spawn_glb("decor_koi.glb", koi_centers[ki], randf() * TAU, 1.15 + float(ki % 2) * 0.16, koi_root)
+		var kn := _spawn_glb("decor_koi.glb", koi_centers[ki], randf() * TAU, 1.15 + float(ki % 2) * 0.16, koi_root, false, false)
 		koi_fish.append({
 			"node": kn,
 			"tail": kn.find_child("TailPivot", true, false),
@@ -907,22 +996,22 @@ func _build_foliage_and_trees() -> void:
 	var puff_transforms: Array[Transform3D] = []
 
 	var tree_spots: Array[Array] = [
-		[Vector2(-6.6, -6.2), 1.44, 1.0, 74],  # Iconic giant sunlit camphor arching over eaves & yard!
-		[Vector2(-14.5, -10.0), 1.00, 1.2, 28],
-		[Vector2(-18.5, 4.0), 1.08, 2.1, 28],
-		[Vector2(-12.0, 18.5), 0.98, 0.6, 26],
-		[Vector2(-24.0, -18.0), 1.18, 3.0, 26],
-		[Vector2(-8.0, -28.0), 1.22, 1.5, 28],
-		[Vector2(8.5, -24.5), 1.12, 2.4, 26],
-		[Vector2(16.0, -23.5), 1.08, 0.4, 26],
-		[Vector2(-28.0, -4.0), 1.25, 1.9, 24],
-		[Vector2(-26.0, 16.0), 1.15, 0.9, 24],
-		[Vector2(2.0, 24.0), 1.00, 2.6, 24],
-		[Vector2(26.0, -23.5), 1.28, 1.1, 24],
-		[Vector2(45.5, -8.0), 1.32, 2.2, 24],
-		[Vector2(45.5, 14.0), 1.28, 0.7, 24],
-		[Vector2(-18.0, -34.0), 1.35, 1.8, 24],
-		[Vector2(2.0, -36.0), 1.40, 2.9, 24],
+		[Vector2(-6.6, -6.2), 1.44, 1.0, 52],  # Iconic giant sunlit camphor arching over eaves & yard!
+		[Vector2(-14.5, -10.0), 1.00, 1.2, 18],
+		[Vector2(-18.5, 4.0), 1.08, 2.1, 18],
+		[Vector2(-12.0, 18.5), 0.98, 0.6, 16],
+		[Vector2(-24.0, -18.0), 1.18, 3.0, 15],
+		[Vector2(-8.0, -28.0), 1.22, 1.5, 16],
+		[Vector2(8.5, -24.5), 1.12, 2.4, 16],
+		[Vector2(16.0, -23.5), 1.08, 0.4, 15],
+		[Vector2(-28.0, -4.0), 1.25, 1.9, 14],
+		[Vector2(-26.0, 16.0), 1.15, 0.9, 14],
+		[Vector2(2.0, 24.0), 1.00, 2.6, 15],
+		[Vector2(26.0, -23.5), 1.28, 1.1, 14],
+		[Vector2(45.5, -8.0), 1.32, 2.2, 14],
+		[Vector2(45.5, 14.0), 1.28, 0.7, 14],
+		[Vector2(-18.0, -34.0), 1.35, 1.8, 14],
+		[Vector2(2.0, -36.0), 1.40, 2.9, 14],
 	]
 
 	for ts in tree_spots:
@@ -933,7 +1022,8 @@ func _build_foliage_and_trees() -> void:
 		var th := get_terrain_height(tpos2.x, tpos2.y)
 		if is_pond_basin(tpos2.x, tpos2.y) or th < -0.05:
 			continue
-		_spawn_glb("camphor_trunk.glb", Vector3(tpos2.x, th, tpos2.y), trot, tsc)
+		var near_yard := tpos2.length() <= 16.0
+		_spawn_glb("camphor_trunk.glb", Vector3(tpos2.x, th, tpos2.y), trot, tsc, null, near_yard, tpos2.length() <= 24.0)
 
 		for k in range(npuffs):
 			var u := rng.randf()
@@ -944,7 +1034,7 @@ func _build_foliage_and_trees() -> void:
 			var px := tpos2.x + sin(phi) * cos(theta) * rad * 1.18
 			var py := th + 3.85 * tsc + cos(phi) * rad * 0.78 + rng.randf_range(0.0, 1.25 * tsc)
 			var pz := tpos2.y + sin(phi) * sin(theta) * rad * 1.18
-			var ps := rng.randf_range(1.75, 2.65) * tsc
+			var ps := rng.randf_range(2.00, 2.95) * tsc
 			var b := Basis.from_euler(Vector3(rng.randf_range(-0.35, 0.35), rng.randf() * TAU, rng.randf_range(-0.35, 0.35))).scaled(Vector3(ps, ps * 0.86, ps))
 			puff_transforms.append(Transform3D(b, Vector3(px, py, pz)))
 
@@ -957,11 +1047,13 @@ func _build_foliage_and_trees() -> void:
 	var canopy_mmi := MultiMeshInstance3D.new()
 	canopy_mmi.multimesh = canopy_mm
 	canopy_mmi.material_override = leaf_mat
+	# Alpha-discard canopy puffs skip shadow map pass (terrain shader already paints crisp dappled leaf shade!)
+	canopy_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(canopy_mmi)
 
 	# 2. PONDSIDE WEEPING WILLOWS (Graceful cascading sunlit v4 willow curtains!)
 	var willow_mat := mat_lib.make_foliage_card_mat("card_willow.png", 1, 0.22, Color(1.0, 1.0, 0.96))
-	var willow_quad := _make_crossed_card_mesh(2.35, 2.95, false)
+	var willow_quad := _make_crossed_card_mesh(2.55, 3.15, false)
 	var willow_xforms: Array[Transform3D] = []
 	for wspec in [
 		[Vector2(6.8, 10.6), 1.18, -0.4],
@@ -972,14 +1064,14 @@ func _build_foliage_and_trees() -> void:
 		var wsc: float = wspec[1]
 		var wrot: float = wspec[2]
 		var wh := get_terrain_height(wp2.x, wp2.y)
-		_spawn_glb("willow_trunk.glb", Vector3(wp2.x, wh, wp2.y), wrot, wsc)
-		for k in range(24):
+		_spawn_glb("willow_trunk.glb", Vector3(wp2.x, wh, wp2.y), wrot, wsc, null, wp2.length() <= 18.0, wp2.length() <= 18.0)
+		for k in range(18):
 			var ang := rng.randf() * TAU
 			var rr := rng.randf_range(0.6, 2.9) * wsc
 			var cx := wp2.x + cos(ang) * rr + cos(wrot) * 0.8
 			var cz := wp2.y + sin(ang) * rr
 			var cy := wh + rng.randf_range(2.6, 4.1) * wsc
-			var s := rng.randf_range(0.95, 1.48) * wsc
+			var s := rng.randf_range(1.02, 1.54) * wsc
 			var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(s, s, s))
 			willow_xforms.append(Transform3D(b, Vector3(cx, cy, cz)))
 
@@ -992,14 +1084,15 @@ func _build_foliage_and_trees() -> void:
 	var wil_mmi := MultiMeshInstance3D.new()
 	wil_mmi.multimesh = wil_mm
 	wil_mmi.material_override = willow_mat
+	wil_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(wil_mmi)
 
-	# 3. 1100 WIND-SWAYING RICE PADDY & MEADOW GRASS TUFTS
+	# 3. 620 FULLER WIND-SWAYING RICE PADDY & MEADOW GRASS TUFTS (43% less overdraw, equally lush!)
 	var grass_mat := mat_lib.make_foliage_card_mat("card_grass.png", 0, 0.16, Color(1.0, 1.0, 0.96))
 	var grass_xforms: Array[Transform3D] = []
-	for _i in range(1100):
-		var gx := rng.randf_range(-42.0, 32.0)
-		var gz := rng.randf_range(-38.0, 36.0)
+	for _i in range(620):
+		var gx := rng.randf_range(-40.0, 30.0)
+		var gz := rng.randf_range(-36.0, 34.0)
 		var gh := get_terrain_height(gx, gz)
 		if gh < -0.04:
 			continue
@@ -1007,7 +1100,7 @@ func _build_foliage_and_trees() -> void:
 			continue
 		if _road_dist(gx, gz) < 1.85:
 			continue
-		var gs := rng.randf_range(0.75, 1.45)
+		var gs := rng.randf_range(0.86, 1.56)
 		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(gs, gs * rng.randf_range(0.85, 1.35), gs))
 		grass_xforms.append(Transform3D(b, Vector3(gx, gh - 0.04, gz)))
 
@@ -1048,7 +1141,7 @@ func _build_foliage_and_trees() -> void:
 		var bs := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(1.20, 1.15, 1.20))
 		lav_xforms.append(Transform3D(bs, Vector3(p.x, get_terrain_height(p.x, p.z) - 0.03, p.z)))
 
-	for _i in range(250):
+	for _i in range(155):
 		var fx := rng.randf_range(-16.0, 11.5)
 		var fz := rng.randf_range(-14.0, 22.0)
 		var fh := get_terrain_height(fx, fz)
@@ -1062,7 +1155,7 @@ func _build_foliage_and_trees() -> void:
 			continue
 		if _road_dist(fx, fz) < 1.55:
 			continue
-		var fs := rng.randf_range(0.76, 1.32)
+		var fs := rng.randf_range(0.84, 1.38)
 		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(fs, fs, fs))
 		if rng.randf() < 0.54:
 			mar_xforms.append(Transform3D(b, Vector3(fx, fh - 0.03, fz)))
@@ -1083,16 +1176,16 @@ func _build_foliage_and_trees() -> void:
 		fmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(fmmi)
 
-	# 5. 180 POND SHORELINE REEDS & CATTAILS framing the emerald water!
+	# 5. 115 FULLER POND SHORELINE REEDS & CATTAILS framing the emerald water!
 	var reed_mat := mat_lib.make_foliage_card_mat("card_reeds.png", 0, 0.14, Color(1.0, 1.0, 0.96))
 	var reed_xforms: Array[Transform3D] = []
-	for k in range(180):
+	for k in range(115):
 		var rz := rng.randf_range(-17.0, 28.0)
 		var rx := _pond_shore_x(rz) + rng.randf_range(-0.9, 1.1)
 		if absf(rz - 0.3) < 3.1:
 			continue
 		var rh := get_terrain_height(rx, rz)
-		var rs := rng.randf_range(0.85, 1.55)
+		var rs := rng.randf_range(0.95, 1.62)
 		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(rs, rs, rs))
 		reed_xforms.append(Transform3D(b, Vector3(rx, maxf(rh, WATER_Y - 0.18), rz)))
 
@@ -1112,18 +1205,18 @@ func _build_foliage_and_trees() -> void:
 	var pad_mat := mat_lib.make_foliage_card_mat("card_lotus_pad.png", 2, 0.03, Color(1.0, 1.0, 0.98))
 	var bloom_mat := mat_lib.make_foliage_card_mat("card_lotus_bloom.png", 0, 0.07, Color(1.0, 1.0, 1.0))
 	var pad_plane := PlaneMesh.new()
-	pad_plane.size = Vector2(1.12, 1.12)
+	pad_plane.size = Vector2(1.18, 1.18)
 	var pad_xforms: Array[Transform3D] = []
 	var fl_xforms: Array[Transform3D] = []
-	for _i in range(95):
+	for _i in range(72):
 		var lz := rng.randf_range(-16.0, 26.0)
 		var lx := _pond_shore_x(lz) + rng.randf_range(1.6, 22.0)
 		if Vector2(lx, lz).distance_to(Vector2(10.6, 0.4)) < 3.4:
 			continue
-		var ls := rng.randf_range(0.72, 1.36)
+		var ls := rng.randf_range(0.76, 1.40)
 		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(ls, 1.0, ls))
 		pad_xforms.append(Transform3D(b, Vector3(lx, WATER_Y + 0.035, lz)))
-		if rng.randf() < 0.40:
+		if rng.randf() < 0.42:
 			var fb := Basis.from_euler(Vector3(0, rng.randf() * TAU, 0)).scaled(Vector3(ls * 0.95, ls * 0.95, ls * 0.95))
 			fl_xforms.append(Transform3D(fb, Vector3(lx, WATER_Y - 0.02, lz)))
 
@@ -1159,7 +1252,7 @@ func _build_garden_plots() -> void:
 	var curb_z := BoxMesh.new(); curb_z.size = Vector3(0.10, 0.17, 1.80)
 	var stake_m := BoxMesh.new(); stake_m.size = Vector3(0.13, 0.25, 0.13)
 	var soil_m := BoxMesh.new(); soil_m.size = Vector3(2.26, 0.13, 1.62)
-	var orb_m  := SphereMesh.new(); orb_m.radius = 0.042; orb_m.height = 0.084
+	var orb_m  := SphereMesh.new(); orb_m.radius = 0.042; orb_m.height = 0.084; orb_m.radial_segments = 8; orb_m.rings = 4
 	var orb_mat := StandardMaterial3D.new()
 	orb_mat.albedo_color = Color(1.0, 0.88, 0.34, 0.78)
 	orb_mat.emission_enabled = true
@@ -1167,38 +1260,94 @@ func _build_garden_plots() -> void:
 	orb_mat.emission_energy_multiplier = 1.45
 	orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
+	# Hand-painted gouache grass-tuft cards + textured mossy pebbles for unreclaimed plots, and floating golden starlight sparks for giant crops!
+	var weed_card_m := _make_crossed_card_mesh(0.86, 0.72, true)
+	var weed_card_mat := mat_lib.make_foliage_card_mat("card_grass.png", 0, 0.14, Color(0.82, 0.88, 0.62))
+	var peb_m := SphereMesh.new(); peb_m.radius = 0.12; peb_m.height = 0.14; peb_m.radial_segments = 7; peb_m.rings = 4
+	var peb_mat := mat_lib._get_no_outline_variant(mat_lib.mats["mat_cobble"])
+	var gspark_m := SphereMesh.new(); gspark_m.radius = 0.068; gspark_m.height = 0.135; gspark_m.radial_segments = 7; gspark_m.rings = 4
+	var gspark_mat := StandardMaterial3D.new()
+	gspark_mat.albedo_color = Color(1.0, 0.90, 0.34, 0.94)
+	gspark_mat.emission_enabled = true
+	gspark_mat.emission = Color(1.0, 0.82, 0.18)
+	gspark_mat.emission_energy_multiplier = 2.4
+	gspark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	# Batch all 64 garden bed planks & corner stakes into just 3 MultiMesh draw calls!
+	var cx_xforms: Array[Transform3D] = []
+	var cz_xforms: Array[Transform3D] = []
+	var st_xforms: Array[Transform3D] = []
+
 	for i in range(8):
+		var ppos := PLOT_POSITIONS[i]
 		var root := Node3D.new()
-		root.position = PLOT_POSITIONS[i]
+		root.position = ppos
 		add_child(root)
 
-		# Cozy warm honey-cedar raised wooden plank borders + corner stakes (iconic Style-4 garden bed!)
 		for sz in [-0.85, 0.85]:
-			var fx := MeshInstance3D.new(); fx.mesh = curb_x; fx.position = Vector3(0, 0.08, sz)
-			fx.material_override = mat_lib.mats["mat_wood"]; root.add_child(fx)
+			cx_xforms.append(Transform3D(Basis.IDENTITY, ppos + Vector3(0, 0.08, sz)))
 		for sx in [-1.18, 1.18]:
-			var fz := MeshInstance3D.new(); fz.mesh = curb_z; fz.position = Vector3(sx, 0.08, 0)
-			fz.material_override = mat_lib.mats["mat_wood"]; root.add_child(fz)
+			cz_xforms.append(Transform3D(Basis.IDENTITY, ppos + Vector3(sx, 0.08, 0)))
 		for sx in [-1.18, 1.18]:
 			for sz in [-0.85, 0.85]:
-				var st := MeshInstance3D.new(); st.mesh = stake_m; st.position = Vector3(sx, 0.12, sz)
-				st.material_override = mat_lib.mats["mat_dark_wood"]; root.add_child(st)
+				st_xforms.append(Transform3D(Basis.IDENTITY, ppos + Vector3(sx, 0.12, sz)))
 
 		var soil := MeshInstance3D.new()
 		soil.mesh = soil_m
 		soil.position = Vector3(0, 0.065, 0)
 		soil.material_override = mat_lib.soil_dry_mat
+		soil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(soil)
 
 		var crop_holder := Node3D.new()
 		crop_holder.position = Vector3(0, 0.12, 0)
 		root.add_child(crop_holder)
 
+		# Overgrown hand-painted gouache wild weeds & mossy pebbles on unreclaimed plots!
+		var weed_holder := Node3D.new()
+		weed_holder.position = Vector3(0, 0.11, 0)
+		var wspots := [Vector3(-0.56, 0.0, -0.22), Vector3(0.08, 0.0, 0.14), Vector3(0.58, 0.0, -0.18)]
+		for wk in range(wspots.size()):
+			var wt := MeshInstance3D.new()
+			wt.mesh = weed_card_m
+			wt.material_override = weed_card_mat
+			wt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			wt.position = wspots[wk]
+			wt.rotation.y = float(wk) * 1.15 + float(i) * 0.65
+			var ws := 0.88 + fmod(float(wk + i), 3.0) * 0.14
+			wt.scale = Vector3(ws, ws, ws)
+			weed_holder.add_child(wt)
+		for pk in range(2):
+			var pb := MeshInstance3D.new()
+			pb.mesh = peb_m
+			pb.material_override = peb_mat
+			pb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			pb.position = Vector3(-0.36 + float(pk) * 0.78, 0.05, 0.30 - float(pk) * 0.52)
+			pb.scale = Vector3(1.18, 0.68, 0.96)
+			weed_holder.add_child(pb)
+		weed_holder.visible = bool(GameState.plot_states[i].get("weedy", false))
+		root.add_child(weed_holder)
+
+		# Orbiting golden starlight sparks floating cleanly ABOVE Giant Golden Crops (zero mesh clipping!)
+		var gold_aura := Node3D.new()
+		gold_aura.position = Vector3(0.0, 1.02, 0.0)
+		for sk in range(3):
+			var sp := MeshInstance3D.new()
+			sp.mesh = gspark_m
+			sp.material_override = gspark_mat
+			sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var ang := float(sk) * (TAU / 3.0)
+			sp.position = Vector3(cos(ang) * 0.52, float(sk % 2) * 0.14, sin(ang) * 0.52)
+			gold_aura.add_child(sp)
+		gold_aura.visible = false
+		root.add_child(gold_aura)
+
 		# Soft glowing golden harvest dew-orb (clean storybook visual cue instead of noisy text!)
 		var ripe_orb := MeshInstance3D.new()
 		ripe_orb.mesh = orb_m
 		ripe_orb.material_override = orb_mat
 		ripe_orb.position = Vector3(0.0, 0.95, 0.0)
+		ripe_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ripe_orb.visible = false
 		root.add_child(ripe_orb)
 
@@ -1206,9 +1355,27 @@ func _build_garden_plots() -> void:
 			"root": root,
 			"soil": soil,
 			"holder": crop_holder,
+			"weeds": weed_holder,
+			"gold_aura": gold_aura,
 			"badge": ripe_orb,
 			"rendered_crop": ""
 		})
+
+	var wood_no_out := mat_lib._get_no_outline_variant(mat_lib.mats["mat_wood"])
+	var darkw_no_out := mat_lib._get_no_outline_variant(mat_lib.mats["mat_dark_wood"])
+	for bp in [[curb_x, cx_xforms, wood_no_out], [curb_z, cz_xforms, wood_no_out], [stake_m, st_xforms, darkw_no_out]]:
+		var xfs: Array[Transform3D] = bp[1]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = bp[0]
+		mm.instance_count = xfs.size()
+		for j in range(xfs.size()):
+			mm.set_instance_transform(j, xfs[j])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = bp[2]
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
 
 	# Soft glowing golden selection frame when standing near a plot
 	var rm := BoxMesh.new(); rm.size = Vector3(2.58, 0.04, 1.94)
@@ -1219,6 +1386,7 @@ func _build_garden_plots() -> void:
 	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	plot_ring.material_override = rmat
+	plot_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	plot_ring.visible = false
 	add_child(plot_ring)
 
@@ -1241,7 +1409,8 @@ func _rebuild_plot_crop_meshes(idx: int, crop_id: String) -> void:
 		inst.rotation.y = float(k) * 1.28 + float(idx) * 0.55
 		var vs := 0.90 + fmod(float(k * 7 + idx * 3), 5.0) * 0.06
 		inst.scale = Vector3(vs, vs * 1.04, vs)
-		mat_lib.apply_materials_to_glb(inst)
+		# Skip 2nd ink outline & directional shadow pass on the 48 dense crop plants (huge mobile win!)
+		mat_lib.apply_materials_to_glb(inst, false, false)
 		holder.add_child(inst)
 
 # ==========================================================
@@ -1258,6 +1427,7 @@ func _build_vehicles_and_cast() -> void:
 	scooter_spot.spot_range = 14.0
 	scooter_spot.spot_angle = 36.0
 	scooter_spot.light_energy = 0.0
+	scooter_spot.visible = false
 	scooter_node.add_child(scooter_spot)
 
 	# 2. Rowable Wooden Rowboat with Articulated Oars moored beside wooden dock!
@@ -1406,6 +1576,220 @@ func _build_vehicles_and_cast() -> void:
 	canv.material_override = cmat; easel.add_child(canv)
 	_add_contact_shadow(easel, 0.48, 0.42, 0.36)
 	add_child(easel)
+
+# ==========================================================
+# v7.0 STARDEW WORLD EVENTS: COURTYARD WEEDS/DEBRIS, GLOWING DIG MOUNDS,
+# DRIFTING POND BOTTLES & LITTLE WHITE'S EXPEDITION GIFT HALO!
+# ==========================================================
+func _build_stardew_world_events() -> void:
+	_world_events_root = Node3D.new()
+	add_child(_world_events_root)
+
+	# 1. Little White's floating golden gift-box beacon (shown when cat_gift_ready == true!)
+	cat_gift_halo = Node3D.new()
+	cat_gift_halo.position = Vector3(0.0, 0.72, 0.0)
+	var gbox_m := BoxMesh.new(); gbox_m.size = Vector3(0.18, 0.16, 0.18)
+	var gbox_mat := StandardMaterial3D.new()
+	gbox_mat.albedo_color = Color(0.96, 0.42, 0.32)
+	gbox_mat.emission_enabled = true
+	gbox_mat.emission = Color(0.95, 0.46, 0.24)
+	gbox_mat.emission_energy_multiplier = 0.65
+	var gbox := MeshInstance3D.new()
+	gbox.mesh = gbox_m; gbox.material_override = gbox_mat
+	gbox.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cat_gift_halo.add_child(gbox)
+	var grib_m := BoxMesh.new(); grib_m.size = Vector3(0.20, 0.18, 0.045)
+	var grib_mat := StandardMaterial3D.new()
+	grib_mat.albedo_color = Color(1.0, 0.88, 0.30)
+	grib_mat.emission_enabled = true
+	grib_mat.emission = Color(1.0, 0.84, 0.22)
+	grib_mat.emission_energy_multiplier = 1.4
+	for ry in [0.0, PI * 0.5]:
+		var rb := MeshInstance3D.new()
+		rb.mesh = grib_m; rb.rotation.y = ry; rb.material_override = grib_mat
+		rb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cat_gift_halo.add_child(rb)
+	cat_node.add_child(cat_gift_halo)
+
+	# 2. Initial 10 overgrown courtyard debris clumps (hand-painted gouache weed tufts, fallen camphor branches & mossy stones!)
+	var weed_card := _make_crossed_card_mesh(0.92, 0.78, true)
+	var weed_mat := mat_lib.make_foliage_card_mat("card_grass.png", 0, 0.14, Color(0.82, 0.90, 0.64))
+	var weed_warm_mat := mat_lib.make_foliage_card_mat("card_grass.png", 0, 0.14, Color(0.92, 0.86, 0.56))
+	var twig_m := CylinderMesh.new(); twig_m.top_radius = 0.024; twig_m.bottom_radius = 0.044; twig_m.height = 0.72; twig_m.radial_segments = 6
+	var twig_mat := mat_lib._get_no_outline_variant(mat_lib.mats["mat_bark"])
+	var rock_m := SphereMesh.new(); rock_m.radius = 0.20; rock_m.height = 0.22; rock_m.radial_segments = 8; rock_m.rings = 5
+	var rock_mat := mat_lib._get_no_outline_variant(mat_lib.mats["mat_cobble"])
+
+	yard_debris_nodes.clear()
+	for i in range(GameState.DEBRIS_SPOTS.size()):
+		var spec: Dictionary = GameState.DEBRIS_SPOTS[i]
+		var p: Vector3 = spec["pos"]
+		p.y = get_terrain_height(p.x, p.z)
+		var kind := String(spec["kind"])
+		var root := Node3D.new()
+		root.position = p
+		_world_events_root.add_child(root)
+		_add_contact_shadow(root, 0.44, 0.40, 0.34)
+		if kind == "weed":
+			for k in range(2):
+				var w := MeshInstance3D.new()
+				w.mesh = weed_card
+				w.material_override = weed_mat if k == 0 else weed_warm_mat
+				w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				w.position = Vector3((float(k) - 0.5) * 0.26, 0.0, (float(k) - 0.5) * 0.16)
+				w.rotation.y = float(i) * 0.9 + float(k) * 0.75
+				var s := 0.92 + float((k + i) % 3) * 0.14
+				w.scale = Vector3(s, s, s)
+				root.add_child(w)
+		elif kind == "twig":
+			for k in range(3):
+				var tw := MeshInstance3D.new()
+				tw.mesh = twig_m; tw.material_override = twig_mat
+				tw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				tw.position = Vector3(float(k - 1) * 0.15, 0.045, float((k % 2) * 2 - 1) * 0.10)
+				tw.rotation = Vector3(PI * 0.5 - 0.08, float(k) * 1.15 + float(i), 0.14)
+				root.add_child(tw)
+			var lf := MeshInstance3D.new()
+			lf.mesh = weed_card; lf.material_override = weed_warm_mat
+			lf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			lf.position = Vector3(0.14, 0.0, -0.06); lf.scale = Vector3(0.66, 0.58, 0.66)
+			root.add_child(lf)
+		else:
+			for k in range(3):
+				var rk := MeshInstance3D.new()
+				rk.mesh = rock_m; rk.material_override = rock_mat
+				rk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var ang := float(k) * 2.1 + float(i)
+				rk.position = Vector3(cos(ang) * 0.18, 0.075, sin(ang) * 0.18)
+				var s := 0.75 + float(k) * 0.24
+				rk.scale = Vector3(s, s * 0.66, s * 0.92)
+				root.add_child(rk)
+			var ms := MeshInstance3D.new()
+			ms.mesh = weed_card; ms.material_override = weed_mat
+			ms.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ms.position = Vector3(0.16, 0.0, -0.10); ms.scale = Vector3(0.62, 0.56, 0.62)
+			root.add_child(ms)
+		yard_debris_nodes.append(root)
+
+	_refresh_world_events()
+
+func _refresh_world_events() -> void:
+	if cat_gift_halo:
+		cat_gift_halo.visible = GameState.cat_gift_ready
+	for i in range(yard_debris_nodes.size()):
+		yard_debris_nodes[i].visible = not GameState.is_debris_cleared(i)
+
+	# Rebuild daily glowing Dig Spots (Stardew-style artifact spots!)
+	for d in dig_spot_nodes:
+		var dn: Node3D = d["node"]
+		if is_instance_valid(dn):
+			dn.queue_free()
+	dig_spot_nodes.clear()
+
+	var mound_m := SphereMesh.new(); mound_m.radius = 0.36; mound_m.height = 0.22; mound_m.radial_segments = 8; mound_m.rings = 4
+	var mound_mat := StandardMaterial3D.new(); mound_mat.albedo_color = Color(0.32, 0.22, 0.13); mound_mat.roughness = 0.96
+	var spark_m := SphereMesh.new(); spark_m.radius = 0.055; spark_m.height = 0.11; spark_m.radial_segments = 6; spark_m.rings = 4
+	var spark_mat := StandardMaterial3D.new()
+	spark_mat.albedo_color = Color(1.0, 0.88, 0.34, 0.90)
+	spark_mat.emission_enabled = true
+	spark_mat.emission = Color(1.0, 0.82, 0.22)
+	spark_mat.emission_energy_multiplier = 2.0
+	spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	for idx in range(GameState.dig_spots.size()):
+		var sp: Dictionary = GameState.dig_spots[idx]
+		if bool(sp.get("dug", false)):
+			continue
+		var px := float(sp["pos_x"])
+		var pz := float(sp["pos_z"])
+		var py := get_terrain_height(px, pz)
+		var root := Node3D.new()
+		root.position = Vector3(px, py, pz)
+		_world_events_root.add_child(root)
+
+		var md := MeshInstance3D.new()
+		md.mesh = mound_m; md.material_override = mound_mat
+		md.position = Vector3(0.0, 0.04, 0.0)
+		md.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(md)
+
+		var sparks: Array[Node3D] = []
+		for sk in range(3):
+			var sm := MeshInstance3D.new()
+			sm.mesh = spark_m; sm.material_override = spark_mat
+			sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var ang := float(sk) * (TAU / 3.0)
+			sm.position = Vector3(cos(ang) * 0.18, 0.32 + float(sk) * 0.08, sin(ang) * 0.18)
+			root.add_child(sm)
+			sparks.append(sm)
+
+		dig_spot_nodes.append({"idx": idx, "node": root, "sparks": sparks, "pos": root.position})
+
+	# Rebuild daily drifting Lotus Pond Message Bottles!
+	for b in bottle_nodes:
+		var bn: Node3D = b["node"]
+		if is_instance_valid(bn):
+			bn.queue_free()
+	bottle_nodes.clear()
+
+	var bot_body := CylinderMesh.new(); bot_body.top_radius = 0.075; bot_body.bottom_radius = 0.085; bot_body.height = 0.28; bot_body.radial_segments = 8
+	var bot_neck := CylinderMesh.new(); bot_neck.top_radius = 0.036; bot_neck.bottom_radius = 0.052; bot_neck.height = 0.12; bot_neck.radial_segments = 7
+	var bot_cork := CylinderMesh.new(); bot_cork.top_radius = 0.034; bot_cork.bottom_radius = 0.030; bot_cork.height = 0.06; bot_cork.radial_segments = 6
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.albedo_color = Color(0.55, 0.88, 0.78, 0.82)
+	glass_mat.emission_enabled = true
+	glass_mat.emission = Color(0.45, 0.90, 0.76)
+	glass_mat.emission_energy_multiplier = 0.55
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var cork_mat := StandardMaterial3D.new(); cork_mat.albedo_color = Color(0.68, 0.48, 0.28)
+	var paper_m := CylinderMesh.new(); paper_m.top_radius = 0.042; paper_m.bottom_radius = 0.042; paper_m.height = 0.18; paper_m.radial_segments = 6
+	var paper_mat := StandardMaterial3D.new()
+	paper_mat.albedo_color = Color(0.99, 0.95, 0.82)
+	paper_mat.emission_enabled = true
+	paper_mat.emission = Color(1.0, 0.92, 0.62)
+	paper_mat.emission_energy_multiplier = 0.85
+	var glint_m := TorusMesh.new(); glint_m.inner_radius = 0.24; glint_m.outer_radius = 0.30; glint_m.rings = 14; glint_m.ring_segments = 5
+	var glint_mat := StandardMaterial3D.new()
+	glint_mat.albedo_color = Color(1.0, 0.94, 0.60, 0.68)
+	glint_mat.emission_enabled = true
+	glint_mat.emission = Color(1.0, 0.90, 0.45)
+	glint_mat.emission_energy_multiplier = 1.4
+	glint_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	for idx in range(GameState.drift_bottles.size()):
+		var bt: Dictionary = GameState.drift_bottles[idx]
+		if bool(bt.get("picked", false)):
+			continue
+		var px := float(bt["pos_x"])
+		var pz := float(bt["pos_z"])
+		var root := Node3D.new()
+		root.position = Vector3(px, WATER_Y + 0.06, pz)
+		_world_events_root.add_child(root)
+
+		var tilt := Node3D.new()
+		tilt.rotation = Vector3(0.45, float(idx) * 1.4 + 0.6, 0.28)
+		root.add_child(tilt)
+		var bb := MeshInstance3D.new(); bb.mesh = bot_body; bb.material_override = glass_mat; bb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tilt.add_child(bb)
+		var pp := MeshInstance3D.new(); pp.mesh = paper_m; pp.material_override = paper_mat; pp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tilt.add_child(pp)
+		var bn := MeshInstance3D.new(); bn.mesh = bot_neck; bn.position = Vector3(0, 0.19, 0); bn.material_override = glass_mat; bn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tilt.add_child(bn)
+		var bc := MeshInstance3D.new(); bc.mesh = bot_cork; bc.position = Vector3(0, 0.27, 0); bc.material_override = cork_mat; bc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; tilt.add_child(bc)
+
+		var gl := MeshInstance3D.new(); gl.mesh = glint_m; gl.position = Vector3(0, -0.02, 0); gl.material_override = glint_mat; gl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(gl)
+
+		bottle_nodes.append({"idx": idx, "node": root, "tilt": tilt, "glint": gl, "pos": root.position})
+
+func play_villager_gift_reaction(npc_id: String, loved: bool) -> void:
+	for nd in npcs:
+		if String(nd["id"]) == npc_id:
+			var nn: Node3D = nd["node"]
+			_set_override_props("harvest_basket")
+			_trigger_action("give_gift", 1.25, nn.position)
+			nd["cheer"] = 2.2
+			_spawn_vfx_burst("heart", nn.position + Vector3(0, 1.50, 0), 9 if loved else 5)
+			if loved:
+				_spawn_vfx_burst("sparkle", nn.position + Vector3(0, 1.35, 0), 14)
+			break
 
 # ==========================================================
 # PLAYABLE ARTICULATED 3D PROTAGONIST + SILKY DAMPED 360° CAMERA
@@ -1919,7 +2303,7 @@ func refresh_table_dishes() -> void:
 		inst.rotation.y = float(sl["rot"])
 		var s := float(sl["sc"])
 		inst.scale = Vector3(s, s, s)
-		mat_lib.apply_materials_to_glb(inst)
+		mat_lib.apply_materials_to_glb(inst, true, false)
 		table_dish_root.add_child(inst)
 
 func _trigger_action(kind: String, dur: float, target_pos: Vector3 = Vector3.ZERO) -> void:
@@ -2354,20 +2738,63 @@ func _interact_plot(idx: int) -> void:
 	var crop_id := String(st["crop"])
 	var ppos := PLOT_POSITIONS[idx]
 
+	# 1. Reclaim overgrown weed-covered garden bed!
+	if bool(st.get("weedy", false)):
+		if not GameState.spend_stamina(3.0):
+			return
+		GameState.active_tool = GameState.ToolType.HOE
+		_set_override_props("")
+		_trigger_action("hoe", 0.90, ppos)
+		plot_bounce[idx] = 0.95
+		_spawn_vfx_burst("leaf", ppos + Vector3(0, 0.28, 0), 12)
+		_spawn_vfx_burst("soil", ppos + Vector3(0, 0.20, 0), 10)
+		st["weedy"] = false
+		st["tilled"] = true
+		GameState.total_plots_cleared += 1
+		var c_rew := randi_range(8, 14)
+		GameState.add_coins(c_rew)
+		SoundSynth.play_hoe()
+		var extra := ""
+		if randf() < 0.35:
+			var wild_id := "bokchoy" if randf() < 0.55 else "scallion"
+			GameState.add_item(wild_id, 1)
+			extra = "，草丛里还翻出 1 份「%s」" % GameState.get_item_name(wild_id)
+		GameState.toast_requested.emit("除尽荒草并开垦了第 %d 块菜畦！+%d 铜钱%s！" % [idx + 1, c_rew, extra])
+		GameState.save_game()
+		return
+
+	# 2. Harvest mature crop (with Golden Giant Crop jackpot!)
 	if crop_id != "" and float(st["progress"]) >= 1.0:
+		var was_golden := bool(st.get("golden", false))
 		GameState.active_tool = GameState.ToolType.HAND
 		_set_override_props("harvest_basket")
 		_trigger_action("harvest", 0.95, ppos)
 		plot_bounce[idx] = 1.0
 		_spawn_vfx_burst("leaf", ppos + Vector3(0, 0.35, 0), 10)
-		_spawn_vfx_burst("sparkle", ppos + Vector3(0, 0.45, 0), 8)
+		_spawn_vfx_burst("sparkle", ppos + Vector3(0, 0.48, 0), 18 if was_golden else 8)
 		st["crop"] = ""
 		st["progress"] = 0.0
 		st["watered"] = false
+		st["golden"] = false
 		var yld := GameState.get_harvest_yield()
 		GameState.add_item(crop_id, yld)
-		SoundSynth.play_harvest()
-		GameState.toast_requested.emit("收获了 %d 份新鲜「%s」！" % [yld, GameState.get_item_name(crop_id)])
+		GameState.total_crops_harvested += 1
+		GameState.today_stats["harvested"] = int(GameState.today_stats.get("harvested", 0)) + 1
+		if was_golden:
+			var gid := String(GameState.CROPS.get(crop_id, {}).get("gold_id", ""))
+			if gid != "":
+				GameState.add_item(gid, 1)
+				GameState.total_golden_harvested += 1
+				SoundSynth.play_quest_done()
+				GameState.toast_requested.emit("★★★ 金星大丰收！！收获 %d 份「%s」+ 稀世特产「%s」（估值 %d 铜钱）！" % [
+					yld, GameState.get_item_name(crop_id), GameState.get_item_name(gid), GameState.get_item_sell_price(gid)
+				])
+			else:
+				SoundSynth.play_harvest()
+				GameState.toast_requested.emit("收获了 %d 份新鲜「%s」！" % [yld, GameState.get_item_name(crop_id)])
+		else:
+			SoundSynth.play_harvest()
+			GameState.toast_requested.emit("收获了 %d 份新鲜「%s」！" % [yld, GameState.get_item_name(crop_id)])
 		GameState.save_game()
 		return
 
@@ -2396,9 +2823,12 @@ func _interact_plot(idx: int) -> void:
 		_spawn_vfx_burst("seed", ppos + Vector3(0, 0.42, 0), 9)
 		st["crop"] = sid
 		st["progress"] = 0.08
+		st["golden"] = false
 		st["watered"] = (GameState.weather == "rain") or GameState.has_decor("bamboo_fountain")
 		SoundSynth.play_hoe()
-		GameState.toast_requested.emit("播下了「%s」种子%s" % [GameState.get_item_name(sid), "，山泉竹筒已自动引水浇灌！" if GameState.has_decor("bamboo_fountain") else "，再点一次即可浇水！"])
+		var seas_note := "（应季加速 + 金星概率翻倍！）" if GameState.is_crop_in_season(sid) else ""
+		var irr_note := "，山泉竹筒已自动浇灌" if GameState.has_decor("bamboo_fountain") else "，再点一次浇水加速"
+		GameState.toast_requested.emit("播下了「%s」种子%s%s！" % [GameState.get_item_name(sid), seas_note, irr_note])
 		return
 
 	if not bool(st["watered"]):
@@ -2411,6 +2841,8 @@ func _interact_plot(idx: int) -> void:
 		_spawn_vfx_burst("water", ppos + Vector3(0, 0.55, 0), 12)
 		st["watered"] = true
 		st["progress"] = minf(1.0, float(st["progress"]) + 0.16)
+		if float(st["progress"]) >= 1.0:
+			GameState.try_roll_golden_mutation(st)
 		SoundSynth.play_water()
 		GameState.toast_requested.emit("用蓝色水壶浇湿了土壤，菜苗加速生长！")
 		return
@@ -2422,6 +2854,21 @@ func _interact_cat() -> void:
 	cat_pause = 5.2
 	cat_in_bed = false
 	SoundSynth.play_cat_meow()
+
+	# Priority 1: Unwrap Little White's village expedition mystery gift box!
+	if GameState.cat_gift_ready:
+		var gift := GameState.claim_cat_expedition_gift()
+		_set_override_props("harvest_basket")
+		_trigger_action("pet_cat", 1.30, cat_node.position)
+		_spawn_vfx_burst("heart", cat_node.position + Vector3(0, 0.62, 0), 10)
+		_spawn_vfx_burst("sparkle", cat_node.position + Vector3(0, 0.55, 0), 14)
+		SoundSynth.play_quest_done()
+		var g_item := String(gift.get("item", ""))
+		var g_coins := int(gift.get("coins", 35))
+		GameState.toast_requested.emit("★ 拆开小白巡村叼回的神秘礼盒！获得「%s」与 +%d 铜钱！" % [GameState.get_item_name(g_item), g_coins])
+		return
+
+	GameState.cat_pet_count_today += 1
 	var bed_mult := 2 if GameState.has_decor("cat_bed") else 1
 	if GameState.get_item_count("dried_fish") > 0:
 		GameState.consume_item("dried_fish", 1)
@@ -2439,17 +2886,23 @@ func _interact_cat() -> void:
 		_set_override_props("")
 		_trigger_action("pet_cat", 1.25, cat_node.position)
 		_spawn_vfx_burst("heart", cat_node.position + Vector3(0, 0.55, 0), 7)
-		var aff := 3 * bed_mult
+		var aff := 4 * bed_mult
 		GameState.cat_affection += aff
-		var quotes := [
-			"小白眯起金眼睛呼噜呼噜：『喵~ 今天的石板晒得暖洋洋的！』",
-			"小白翻出软乎乎的小肚子蹭着你的手心~",
-			"小白摇摇尾巴，从草丛里给你叼来了一枚亮晶晶的铜钱！"
-		]
-		GameState.toast_requested.emit(quotes[randi() % quotes.size()])
-		if randf() < (0.72 if bed_mult > 1 else 0.40):
-			GameState.add_coins(22 if bed_mult > 1 else 15)
+		if GameState.cat_pet_count_today == 2 and GameState.total_cat_gifts == 0:
+			GameState.cat_gift_ready = true
+			_refresh_world_events()
 			SoundSynth.play_coin()
+			GameState.toast_requested.emit("小白被撸得呼噜直响，兴冲冲从草丛叼来一只【神秘礼盒】！再点它即可拆开！")
+		else:
+			var quotes := [
+				"小白眯起金眼睛呼噜呼噜：『喵~ 今天的石板晒得暖洋洋的！』",
+				"小白翻出软乎乎的小肚子蹭着你的手心，明天清晨还会出门替你寻宝哦~",
+				"小白摇摇尾巴，从草丛里给你叼来了一枚亮晶晶的铜钱！"
+			]
+			GameState.toast_requested.emit(quotes[randi() % quotes.size()])
+			if randf() < (0.72 if bed_mult > 1 else 0.42):
+				GameState.add_coins(22 if bed_mult > 1 else 15)
+				SoundSynth.play_coin()
 	GameState.save_game()
 
 func _interact_drying() -> void:
@@ -2576,37 +3029,95 @@ func _interact_clothesline() -> void:
 	SoundSynth.play_ui_tap()
 	GameState.toast_requested.emit("轻轻拍了拍晾晒的夏衣，满满都是老樟树荫下暖烘烘的阳光味！")
 
+func _interact_debris(idx: int) -> void:
+	if idx < 0 or idx >= GameState.DEBRIS_SPOTS.size() or GameState.is_debris_cleared(idx):
+		return
+	if not GameState.spend_stamina(2.5):
+		return
+	var spec: Dictionary = GameState.DEBRIS_SPOTS[idx]
+	var pos: Vector3 = spec["pos"]
+	GameState.active_tool = GameState.ToolType.HOE
+	_set_override_props("")
+	_trigger_action("hoe", 0.85, pos)
+	_spawn_vfx_burst("leaf", pos + Vector3(0, 0.28, 0), 12)
+	_spawn_vfx_burst("soil", pos + Vector3(0, 0.16, 0), 8)
+	var res := GameState.clear_yard_debris(idx)
+	var c_gain := int(res.get("coins", 10))
+	var itm := String(res.get("item", ""))
+	if bool(res.get("all_cleared", false)):
+		SoundSynth.play_quest_done()
+		_spawn_vfx_burst("sparkle", player_root.position + Vector3(0, 1.3, 0), 18)
+		GameState.toast_requested.emit("★★★ 小院所有荒草乱石全部清理完毕！！青石院落焕然一新，获得 +120 铜钱嘉奖！")
+	else:
+		SoundSynth.play_hoe()
+		var rem := GameState.get_remaining_debris_count()
+		var extra := ("，意外翻出「%s」" % GameState.get_item_name(itm)) if itm != "" else ""
+		GameState.toast_requested.emit("清除了「%s」！+%d 铜钱%s（还剩 %d 处杂物）" % [String(spec["label"]), c_gain, extra, rem])
+
+func _interact_dig_spot(spot_idx: int) -> void:
+	if spot_idx < 0 or spot_idx >= GameState.dig_spots.size():
+		return
+	var sp: Dictionary = GameState.dig_spots[spot_idx]
+	if bool(sp.get("dug", false)):
+		return
+	if not GameState.spend_stamina(4.0):
+		return
+	var pos := Vector3(float(sp["pos_x"]), 0.0, float(sp["pos_z"]))
+	pos.y = get_terrain_height(pos.x, pos.z)
+	GameState.active_tool = GameState.ToolType.HOE
+	_set_override_props("")
+	_trigger_action("hoe", 0.95, pos)
+	_spawn_vfx_burst("soil", pos + Vector3(0, 0.25, 0), 14)
+	_spawn_vfx_burst("sparkle", pos + Vector3(0, 0.45, 0), 16)
+	var res := GameState.dig_treasure_spot(spot_idx)
+	var itm := String(res.get("item", ""))
+	var c_gain := int(res.get("coins", 0))
+	if itm != "":
+		SoundSynth.play_quest_done()
+		GameState.toast_requested.emit("★★★ 挖到江南古物「%s」（估值 %d 铜钱）与 +%d 铜钱！" % [
+			GameState.get_item_name(itm), GameState.get_item_sell_price(itm), c_gain
+		])
+	else:
+		SoundSynth.play_coin()
+		GameState.toast_requested.emit("★ 刨开发光土堆！挖出一只鼓囊囊的旧钱袋，获得 +%d 铜钱！" % c_gain)
+
+func _interact_bottle(bot_idx: int) -> void:
+	if bot_idx < 0 or bot_idx >= GameState.drift_bottles.size():
+		return
+	var bt: Dictionary = GameState.drift_bottles[bot_idx]
+	if bool(bt.get("picked", false)):
+		return
+	var pos := Vector3(float(bt["pos_x"]), WATER_Y, float(bt["pos_z"]))
+	_set_override_props("")
+	_trigger_action("harvest", 0.95, pos)
+	_spawn_wake_ring(pos)
+	_spawn_vfx_burst("water", pos + Vector3(0, 0.18, 0), 10)
+	_spawn_vfx_burst("sparkle", pos + Vector3(0, 0.45, 0), 14)
+	SoundSynth.play_chime()
+	GameState.pickup_drift_bottle(bot_idx)
+
 func _interact_npc(nd: Dictionary) -> void:
 	var nn: Node3D = nd["node"]
 	var nid := String(nd["id"])
 	_talking_npc_id = nid
-	var qid := String(nd["quest_id"])
-	var need_item := String(nd["need_item"])
-	var need_count := int(nd["need_count"])
-	var reward := int(nd["reward"])
-	var completed := GameState.completed_quests.has(qid)
 	var npc_tag := String(nd["name"]) + "|" + String(nd["portrait"])
+	var res := GameState.talk_to_villager(nid)
+	var lines: Array = res.get("lines", nd.get("intro", []))
+	var reward := int(res.get("reward", 0))
+	var is_ev := bool(res.get("is_event", false))
 
-	if not completed and GameState.get_item_count(need_item) >= need_count:
-		GameState.consume_item(need_item, need_count)
-		GameState.complete_quest(qid, reward)
-		_set_override_props("harvest_basket")
-		_trigger_action("give_gift", 1.25, nn.position)
-		nd["cheer"] = 2.0
+	_set_override_props("")
+	_trigger_action("talk", 0.95, nn.position)
+	if is_ev:
+		nd["cheer"] = 2.4
+		_spawn_vfx_burst("heart", nn.position + Vector3(0, 1.55, 0), 8)
 		_spawn_vfx_burst("sparkle", nn.position + Vector3(0, 1.35, 0), 14)
-		_spawn_vfx_burst("heart", nn.position + Vector3(0, 1.55, 0), 5)
 		SoundSynth.play_quest_done()
-		GameState.dialogue_requested.emit(npc_tag, String(nd["role"]), nd["done"], reward, qid)
-	elif completed:
-		_set_override_props("")
-		_trigger_action("talk", 0.95, nn.position)
-		SoundSynth.play_ui_tap()
-		GameState.dialogue_requested.emit(npc_tag, String(nd["role"]), nd["done"], 0, "")
 	else:
-		_set_override_props("")
-		_trigger_action("talk", 0.95, nn.position)
+		if bool(res.get("first_today", false)):
+			_spawn_vfx_burst("heart", nn.position + Vector3(0, 1.45, 0), 3)
 		SoundSynth.play_ui_tap()
-		GameState.dialogue_requested.emit(npc_tag, String(nd["role"]), nd["intro"], 0, "")
+	GameState.npc_dialogue_opened.emit(nid, npc_tag, String(nd["role"]), lines, reward)
 
 func _spawn_wake_ring(pos: Vector3) -> void:
 	var tm := TorusMesh.new()
@@ -2697,6 +3208,18 @@ func handle_screen_tap(screen_pos: Vector2) -> void:
 		for nd in npcs:
 			var nn: Node3D = nd["node"]
 			cands.append({"kind": "npc", "data": nd, "pos": nn.position + Vector3(0, 0.85, 0), "walk": nn.position, "reach": 2.15, "rad": 1.25})
+		for di in range(yard_debris_nodes.size()):
+			if not GameState.is_debris_cleared(di):
+				var dp := yard_debris_nodes[di].position
+				cands.append({"kind": "debris", "idx": di, "pos": dp + Vector3(0, 0.28, 0), "walk": dp, "reach": 1.85, "rad": 1.05})
+		for dsd in dig_spot_nodes:
+			var dsp: Vector3 = dsd["pos"]
+			cands.append({"kind": "dig_spot", "idx": int(dsd["idx"]), "pos": dsp + Vector3(0, 0.30, 0), "walk": dsp, "reach": 1.95, "rad": 1.15})
+		for btd in bottle_nodes:
+			var btp: Vector3 = btd["pos"]
+			var shore_x := _pond_shore_x(btp.z) - 0.85
+			var shore_p := Vector3(shore_x, 0.0, clampf(btp.z, -5.0, 9.0))
+			cands.append({"kind": "drift_bottle", "idx": int(btd["idx"]), "pos": btp + Vector3(0, 0.22, 0), "walk": shore_p, "reach": 2.65, "rad": 1.20})
 
 		for cd in cands:
 			var d := _ray_dist_to_point(ro, rd, cd["pos"])
@@ -2717,6 +3240,24 @@ func handle_screen_tap(screen_pos: Vector2) -> void:
 				_auto_interact_target = picked
 				_auto_walk_timeout = 8.0
 			return
+
+	# 1b. When rowing the boat, tapping a drifting bottle rows right over and scoops it up!
+	if ride_mode == RideMode.BOAT:
+		for btd in bottle_nodes:
+			var btp: Vector3 = btd["pos"]
+			if _ray_dist_to_point(ro, rd, btp + Vector3(0, 0.22, 0)) < 1.35:
+				SoundSynth.play_ui_tap()
+				var tgt := {"kind": "drift_bottle", "idx": int(btd["idx"]), "reach": 2.4}
+				if player_root.position.distance_to(btp) <= 2.4:
+					_execute_target(tgt)
+					cancel_auto_walk()
+				else:
+					_auto_walk_active = true
+					_auto_walk_pos = Vector3(btp.x, WATER_Y, btp.z)
+					_auto_interact_target = tgt
+					_auto_walk_timeout = 8.0
+					_show_tap_marker(Vector3(btp.x, WATER_Y + 0.08, btp.z))
+				return
 
 	# 2. Otherwise intersect ray with ground / pond plane -> Tap-to-Walk / Ride / Row!
 	var plane_y := WATER_Y if ride_mode == RideMode.BOAT else 0.0
@@ -2756,6 +3297,12 @@ func _execute_target(tgt: Dictionary) -> void:
 	var kind := String(tgt.get("kind", ""))
 	if kind == "plot":
 		_interact_plot(int(tgt["idx"]))
+	elif kind == "debris":
+		_interact_debris(int(tgt["idx"]))
+	elif kind == "dig_spot":
+		_interact_dig_spot(int(tgt["idx"]))
+	elif kind == "drift_bottle":
+		_interact_bottle(int(tgt["idx"]))
 	elif kind == "cat":
 		_interact_cat()
 	elif kind == "scooter":
@@ -2916,8 +3463,17 @@ func _process(delta: float) -> void:
 	_update_fishing_and_leap(delta)
 	_update_plots(delta)
 	_update_particles(delta)
-	_update_day_night_and_season(false)
-	_update_proximity_prompt()
+	_day_night_acc += delta
+	if _day_night_acc >= 0.25:
+		_day_night_acc = 0.0
+		_update_day_night_and_season(false)
+	elif hearth_light and hearth_light.visible:
+		var flk := sin(_anim_t * 13.0) * 0.14 + cos(_anim_t * 19.0) * 0.08
+		hearth_light.light_energy = maxf(0.15, (0.55 + _hearth_flare * 1.65) + flk * (1.0 + _hearth_flare))
+	_prompt_acc += delta
+	if _prompt_acc >= 0.10:
+		_prompt_acc = 0.0
+		_update_proximity_prompt()
 	_sync_camera_transform(clampf(delta * 9.5, 0.0, 1.0))
 
 func _update_fishing_and_leap(delta: float) -> void:
@@ -3540,17 +4096,27 @@ func _update_plots(delta: float) -> void:
 		var st: Dictionary = GameState.plot_states[i]
 		var vis: Dictionary = plot_visuals[i]
 		var cid := String(st["crop"])
+		var is_weedy := bool(st.get("weedy", false))
 
-		if cid != "":
+		if vis.has("weeds"):
+			(vis["weeds"] as Node3D).visible = is_weedy
+
+		if cid != "" and not is_weedy:
 			var is_wet := bool(st["watered"]) or auto_irr or (GameState.weather == "rain" and GameState.season_idx != 3)
 			if is_wet and not bool(st["watered"]):
 				st["watered"] = true
 			if float(st["progress"]) < 1.0:
 				var gsec := float(GameState.CROPS.get(cid, {"grow_sec": 28.0})["grow_sec"])
-				st["progress"] = minf(1.0, float(st["progress"]) + (delta / gsec) * (2.1 if is_wet else 1.0))
+				var gmult := GameState.get_crop_grow_multiplier(cid, is_wet)
+				var prev_p := float(st["progress"])
+				st["progress"] = minf(1.0, prev_p + (delta / gsec) * gmult)
+				if prev_p < 1.0 and float(st["progress"]) >= 1.0:
+					if GameState.try_roll_golden_mutation(st):
+						SoundSynth.play_chime()
+						GameState.toast_requested.emit("★ 奇遇！第 %d 块菜畦竟结出了「金星巨型%s」！快去采摘！" % [i + 1, GameState.get_item_name(cid)])
 
 		var soil: MeshInstance3D = vis["soil"]
-		var wet := bool(st["watered"]) or auto_irr or (GameState.weather == "rain" and GameState.season_idx != 3)
+		var wet := (not is_weedy) and (bool(st["watered"]) or auto_irr or (GameState.weather == "rain" and GameState.season_idx != 3))
 		soil.material_override = mat_lib.soil_wet_mat if wet else mat_lib.soil_dry_mat
 
 		if String(vis["rendered_crop"]) != cid:
@@ -3561,21 +4127,53 @@ func _update_plots(delta: float) -> void:
 
 		var holder: Node3D = vis["holder"]
 		var badge: Node3D = vis["badge"]
+		var gold_aura: Node3D = vis.get("gold_aura")
 		if cid != "":
 			var prog := float(st["progress"])
-			var sc := lerpf(0.32, 1.06, prog)
+			var is_gold := bool(st.get("golden", false)) and prog >= 1.0
+			var sc := lerpf(0.32, 1.38 if is_gold else 1.06, prog)
 			var b_phase := plot_bounce[i]
 			var spring := sin(b_phase * PI * 3.0) * b_phase * 0.22
 			holder.scale = Vector3(sc * (1.0 - spring * 0.45), sc * (1.0 + spring), sc * (1.0 - spring * 0.45))
 			holder.rotation.z = sin(_anim_t * 2.1 + float(i) * 0.9) * (0.045 * prog)
 			holder.rotation.x = cos(_anim_t * 1.7 + float(i) * 1.3) * (0.030 * prog)
 			badge.visible = prog >= 1.0
-			badge.position.y = 0.88 + sin(_anim_t * 3.6 + float(i)) * 0.10
-			var pulse := 0.85 + sin(_anim_t * 5.0 + float(i)) * 0.22
+			badge.position.y = (1.12 if is_gold else 0.88) + sin(_anim_t * 3.6 + float(i)) * 0.10
+			var pulse := (1.30 if is_gold else 0.85) + sin(_anim_t * 5.0 + float(i)) * 0.22
 			badge.scale = Vector3(pulse, pulse, pulse)
+			if gold_aura:
+				gold_aura.visible = is_gold
+				if is_gold:
+					gold_aura.rotation.y = _anim_t * 1.4 + float(i)
+					var gs := 0.94 + sin(_anim_t * 4.2 + float(i)) * 0.08
+					gold_aura.scale = Vector3(gs, 1.0, gs)
 		else:
 			holder.rotation = Vector3.ZERO
 			badge.visible = false
+			if gold_aura:
+				gold_aura.visible = false
+
+	# Animate Little White's expedition gift box, glowing dig-spot sparks & bobbing pond bottles!
+	if cat_gift_halo and cat_gift_halo.visible:
+		cat_gift_halo.position.y = 0.72 + sin(_anim_t * 4.2) * 0.08
+		cat_gift_halo.rotation.y = _anim_t * 1.8
+
+	for dsd in dig_spot_nodes:
+		var sparks: Array = dsd["sparks"]
+		for sk in range(sparks.size()):
+			var sm: Node3D = sparks[sk]
+			var ang := _anim_t * 2.2 + float(sk) * (TAU / 3.0)
+			sm.position = Vector3(cos(ang) * 0.19, 0.28 + sin(_anim_t * 4.0 + float(sk) * 1.7) * 0.10, sin(ang) * 0.19)
+
+	for btd in bottle_nodes:
+		var bn: Node3D = btd["node"]
+		var tilt: Node3D = btd["tilt"]
+		var gl: Node3D = btd["glint"]
+		var ph := float(btd["idx"]) * 1.9
+		bn.position.y = WATER_Y + 0.06 + sin(_anim_t * 2.6 + ph) * 0.04
+		tilt.rotation.z = 0.26 + sin(_anim_t * 2.1 + ph) * 0.14
+		var gs := 0.92 + sin(_anim_t * 3.8 + ph) * 0.14
+		gl.scale = Vector3(gs, 1.0, gs)
 
 func _update_animals(delta: float) -> void:
 	_egg_acc += delta
@@ -3966,15 +4564,10 @@ func _update_animals(delta: float) -> void:
 				kt.rotation.y = sin(_anim_t * (15.0 if pond_feed_timer > 0.0 else 9.5) + float(kf["phase"])) * 0.42
 
 func _spawn_steam_puff(pos: Vector3, scale_mul: float, col: Color) -> void:
-	if not vfx_root or steam_puffs.size() >= 26:
+	if not vfx_root or steam_puffs.size() >= 18:
 		return
-	var sm := SphereMesh.new()
-	sm.radius = 0.055 * scale_mul
-	sm.height = 0.16 * scale_mul
-	sm.radial_segments = 8
-	sm.rings = 5
 	var mi := MeshInstance3D.new()
-	mi.mesh = sm
+	mi.mesh = _shared_steam_mesh
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -3984,7 +4577,7 @@ func _spawn_steam_puff(pos: Vector3, scale_mul: float, col: Color) -> void:
 	mi.position = pos + Vector3(randf_range(-0.06, 0.06), 0.0, randf_range(-0.06, 0.06))
 	vfx_root.add_child(mi)
 	steam_puffs.append({
-		"node": mi, "mat": m, "base_a": col.a,
+		"node": mi, "mat": m, "base_a": col.a, "sc_mul": scale_mul,
 		"age": 0.0, "life": randf_range(1.9, 2.7),
 		"vx": randf_range(0.06, 0.18), "vy": randf_range(0.32, 0.52) * scale_mul,
 		"vz": randf_range(-0.06, 0.08), "phase": randf() * TAU
@@ -4041,7 +4634,8 @@ func _update_particles(delta: float) -> void:
 
 	# Rising Savory Steam over Hot Stone-Table Dishes + Wood-Fired Wok & Chimney Smoke!
 	_steam_acc += delta
-	if _steam_acc >= 0.48:
+	var steam_interval := 0.52 if cooking_active else 0.95
+	if _steam_acc >= steam_interval:
 		_steam_acc = 0.0
 		if GameState.table_dishes.size() > 0:
 			var ox := randf_range(-0.34, 0.34)
@@ -4065,7 +4659,7 @@ func _update_particles(delta: float) -> void:
 		mi.position.x += (float(sp["vx"]) + sin(age * 2.6 + float(sp["phase"])) * 0.12) * delta
 		mi.position.y += float(sp["vy"]) * delta
 		mi.position.z += float(sp["vz"]) * delta
-		var sc := 0.60 + t * 1.45
+		var sc := (0.60 + t * 1.45) * float(sp.get("sc_mul", 1.0))
 		mi.scale = Vector3(sc * 0.85, sc * 1.25, sc * 0.85)
 		m.albedo_color.a = float(sp["base_a"]) * sin(t * PI)
 
@@ -4118,26 +4712,31 @@ func _update_particles(delta: float) -> void:
 
 	# Rain / Snow / Spring Sakura Petals / Autumn Maple Leaves
 	var show_wf := (GameState.weather == "rain") or (GameState.season_idx != 1)
-	var pmat: StandardMaterial3D = get_meta("flake_mat")
-	var pmesh: QuadMesh = get_meta("flake_mesh")
+	if _flake_mat == null and has_meta("flake_mat"):
+		_flake_mat = get_meta("flake_mat")
+		_flake_mesh = get_meta("flake_mesh")
+	var wsig := "%s|%d|%s" % [GameState.weather, GameState.season_idx, "1" if show_wf else "0"]
+	if wsig != _last_weather_sig:
+		_last_weather_sig = wsig
+		if show_wf and _flake_mat and _flake_mesh:
+			if GameState.weather == "rain" and GameState.season_idx != 3:
+				_flake_mat.albedo_color = Color(0.84, 0.93, 1.0, 0.65)
+				_flake_mesh.size = Vector2(0.035, 0.52)
+			elif GameState.season_idx == 0:
+				_flake_mat.albedo_color = Color(1.0, 0.80, 0.88, 0.86)
+				_flake_mesh.size = Vector2(0.085, 0.085)
+			elif GameState.season_idx == 2:
+				_flake_mat.albedo_color = Color(0.92, 0.44, 0.14, 0.88)
+				_flake_mesh.size = Vector2(0.095, 0.095)
+			else:
+				_flake_mat.albedo_color = Color(0.97, 0.99, 1.0, 0.88)
+				_flake_mesh.size = Vector2(0.075, 0.075)
+		for wf in weather_flakes:
+			(wf["node"] as MeshInstance3D).visible = show_wf
 	if show_wf:
-		if GameState.weather == "rain" and GameState.season_idx != 3:
-			pmat.albedo_color = Color(0.84, 0.93, 1.0, 0.65)
-			pmesh.size = Vector2(0.035, 0.52)
-		elif GameState.season_idx == 0:
-			pmat.albedo_color = Color(1.0, 0.80, 0.88, 0.86)
-			pmesh.size = Vector2(0.085, 0.085)
-		elif GameState.season_idx == 2:
-			pmat.albedo_color = Color(0.92, 0.44, 0.14, 0.88)
-			pmesh.size = Vector2(0.095, 0.095)
-		else:
-			pmat.albedo_color = Color(0.97, 0.99, 1.0, 0.88)
-			pmesh.size = Vector2(0.075, 0.075)
-	var fall_mult := 1.8 if (GameState.weather == "rain" and GameState.season_idx != 3) else 0.22
-	for wf in weather_flakes:
-		var mi: MeshInstance3D = wf["node"]
-		mi.visible = show_wf
-		if show_wf:
+		var fall_mult := 1.8 if (GameState.weather == "rain" and GameState.season_idx != 3) else 0.22
+		for wf in weather_flakes:
+			var mi: MeshInstance3D = wf["node"]
 			var off: Vector3 = wf["off"]
 			off.y -= float(wf["spd"]) * fall_mult * delta
 			off.x += sin(_anim_t * 2.0 + float(wf["phase"])) * (0.4 if fall_mult > 1.0 else 1.4) * delta
@@ -4228,45 +4827,62 @@ func _update_day_night_and_season(force: bool) -> void:
 	mat_lib.water_mat.set_shader_parameter("night_amount", night_f)
 
 	var glow_f := maxf(night_f, sunset_f * 0.75)
-	env_res.glow_enabled = glow_f > 0.25
+	env_res.glow_enabled = glow_f > 0.25 and quality_mode > 0
 	mat_lib.update_night_glow(glow_f, ride_mode == RideMode.SCOOTER)
 	if mat_lib.cloud_card_mat:
 		mat_lib.cloud_card_mat.albedo_color = Color(cloud_lit.r, cloud_lit.g, cloud_lit.b, lerpf(0.94, 0.48, night_f))
-	porch_light.light_energy = glow_f * 2.8
-	bench_light.light_energy = glow_f * 1.8
+	var pe := glow_f * 2.8
+	porch_light.light_energy = pe
+	porch_light.visible = pe > 0.02
+	var be := glow_f * 1.8
+	bench_light.light_energy = be
+	bench_light.visible = be > 0.02
 	if hearth_light:
-		var flicker := sin(_anim_t * 13.0) * 0.14 + cos(_anim_t * 19.0) * 0.08
-		hearth_light.light_energy = (0.55 + glow_f * 1.15 + _hearth_flare * 1.65) + flicker * (1.0 + _hearth_flare)
+		var hearth_on := cooking_active or _hearth_flare > 0.05 or glow_f > 0.15
+		hearth_light.visible = hearth_on
+		if hearth_on:
+			var flicker := sin(_anim_t * 13.0) * 0.14 + cos(_anim_t * 19.0) * 0.08
+			hearth_light.light_energy = (0.55 + glow_f * 1.15 + _hearth_flare * 1.65) + flicker * (1.0 + _hearth_flare)
 	if arch_light:
-		arch_light.light_energy = (glow_f * 3.0) if GameState.has_decor("lantern_arch") else 0.0
-	scooter_spot.light_energy = 4.0 if (ride_mode == RideMode.SCOOTER and glow_f > 0.25) else 0.0
+		var ae := (glow_f * 3.0) if GameState.has_decor("lantern_arch") else 0.0
+		arch_light.light_energy = ae
+		arch_light.visible = ae > 0.02
+	var se := 4.0 if (ride_mode == RideMode.SCOOTER and glow_f > 0.25) else 0.0
+	scooter_spot.light_energy = se
+	scooter_spot.visible = se > 0.02
 	if force:
 		_refresh_held_tool_mesh()
+
+func _emit_prompt(label_text: String, can_act: bool, mode_str: String, short_btn: String) -> void:
+	var sig := "%s|%s|%s|%s" % [label_text, "1" if can_act else "0", mode_str, short_btn]
+	if sig != _last_prompt_sig:
+		_last_prompt_sig = sig
+		prompt_updated.emit(label_text, can_act, mode_str, short_btn)
 
 func _update_proximity_prompt() -> void:
 	plot_ring.visible = false
 	if ride_mode == RideMode.SCOOTER:
 		_current_target = {}
-		prompt_updated.emit("小电驴兜风中 · 轻点乡道或左划骑行", true, "scooter", "下车")
+		_emit_prompt("小电驴兜风中 · 轻点乡道或左划骑行", true, "scooter", "下车")
 		return
 	if ride_mode == RideMode.BOAT:
 		_current_target = {}
 		if player_root.position.distance_to(DOCK_POS) < 5.5:
-			prompt_updated.emit("已靠近木栈道 · 点「靠岸」下船", true, "boat_dock", "靠岸")
+			_emit_prompt("已靠近木栈道 · 点「靠岸」下船", true, "boat_dock", "靠岸")
 		else:
-			prompt_updated.emit("荷塘泛舟中 · 轻点水面划船 · 点「垂钓」甩竿", true, "boat_fish", "垂钓")
+			_emit_prompt("荷塘泛舟中 · 轻点水面划船 · 点「垂钓」甩竿", true, "boat_fish", "垂钓")
 		return
 	if ride_mode == RideMode.SWING:
 		_current_target = {}
-		prompt_updated.emit("藤木秋千 · 点「荡高」摇高 · 推摇杆或「下来」", true, "swing", "荡高")
+		_emit_prompt("藤木秋千 · 点「荡高」摇高 · 推摇杆或「下来」", true, "swing", "荡高")
 		return
 	if ride_mode == RideMode.BENCH:
 		_current_target = {}
-		prompt_updated.emit("青石长凳品茗 · 点「品茶」喂鱼 · 「起身」离开", true, "bench", "品茶")
+		_emit_prompt("青石长凳品茗 · 点「品茶」喂鱼 · 「起身」离开", true, "bench", "品茶")
 		return
 	if ride_mode == RideMode.TABLE_SEAT:
 		_current_target = {}
-		prompt_updated.emit("圆石桌盛宴 · 点「品尝」吃瓜 · 「起身」离开", true, "table_seat", "品尝")
+		_emit_prompt("圆石桌盛宴 · 点「品尝」吃瓜 · 「起身」离开", true, "table_seat", "品尝")
 		return
 
 	var pos := player_root.position
@@ -4281,14 +4897,22 @@ func _update_proximity_prompt() -> void:
 			var cid := String(st["crop"])
 			var lbl := ""
 			var btn := "照料"
-			if cid != "" and float(st["progress"]) >= 1.0:
-				lbl = "★ 采摘成熟「%s」" % GameState.get_item_name(cid)
-				btn = "采摘"
+			if bool(st.get("weedy", false)):
+				lbl = "◆ 除草开垦第 %d 块荒芜菜畦" % (i + 1)
+				btn = "除草"
+			elif cid != "" and float(st["progress"]) >= 1.0:
+				if bool(st.get("golden", false)):
+					lbl = "★★★ 采摘金星巨型「%s」！" % GameState.get_item_name(cid)
+					btn = "金收"
+				else:
+					lbl = "★ 采摘成熟「%s」" % GameState.get_item_name(cid)
+					btn = "采摘"
 			elif not bool(st["tilled"]):
 				lbl = "◆ 翻松第 %d 块菜畦" % (i + 1)
 				btn = "松土"
 			elif cid == "":
-				lbl = "✿ 播下「%s」（%d钱）" % [GameState.get_item_name(GameState.selected_seed), int(GameState.CROPS[GameState.selected_seed]["seed_cost"])]
+				var s_tag := "（应季!）" if GameState.is_crop_in_season(GameState.selected_seed) else ""
+				lbl = "✿ 播下「%s」%s（%d钱）" % [GameState.get_item_name(GameState.selected_seed), s_tag, int(GameState.CROPS[GameState.selected_seed]["seed_cost"])]
 				btn = "播种"
 			elif not bool(st["watered"]):
 				lbl = "● 浇水加速成长（%d%%）" % int(float(st["progress"]) * 100.0)
@@ -4298,11 +4922,33 @@ func _update_proximity_prompt() -> void:
 				btn = "查看"
 			best = {"kind": "plot", "idx": i, "label": lbl, "btn": btn}
 
+	for di in range(yard_debris_nodes.size()):
+		if not GameState.is_debris_cleared(di):
+			var ddb := pos.distance_to(yard_debris_nodes[di].position)
+			if ddb < 2.15 and ddb < best_d:
+				best_d = ddb
+				best = {"kind": "debris", "idx": di, "label": "◆ 清理「%s」（换铜钱与翻宝）" % String(GameState.DEBRIS_SPOTS[di]["label"]), "btn": "清理"}
+
+	for dsd in dig_spot_nodes:
+		var ddg := pos.distance_to(dsd["pos"])
+		if ddg < 2.35 and ddg < best_d:
+			best_d = ddg
+			best = {"kind": "dig_spot", "idx": int(dsd["idx"]), "label": "★ 拿锄头刨开发光藏宝土堆", "btn": "挖宝"}
+
+	for btd in bottle_nodes:
+		var dbt := pos.distance_to(btd["pos"])
+		if dbt < 3.55 and dbt < best_d:
+			best_d = dbt
+			best = {"kind": "drift_bottle", "idx": int(btd["idx"]), "label": "★ 捞起荷塘漂流瓶拆神秘来信", "btn": "捞瓶"}
+
 	var dc := pos.distance_to(cat_node.position)
 	if dc < 2.25 and dc < best_d:
 		best_d = dc
-		var has_df := GameState.get_item_count("dried_fish") > 0
-		best = {"kind": "cat", "label": "♥ 蹲下亲手喂小白咸香腊鱼干" if has_df else "♥ 蹲下轻抚小白猫", "btn": "喂鱼" if has_df else "撸猫"}
+		if GameState.cat_gift_ready:
+			best = {"kind": "cat", "label": "★ 拆开小白巡村叼回的神秘礼盒！", "btn": "拆礼"}
+		else:
+			var has_df := GameState.get_item_count("dried_fish") > 0
+			best = {"kind": "cat", "label": "♥ 蹲下亲手喂小白咸香腊鱼干" if has_df else "♥ 蹲下轻抚小白猫", "btn": "喂鱼" if has_df else "撸猫"}
 
 	var ds := pos.distance_to(scooter_node.position)
 	if ds < 2.45 and ds < best_d:
@@ -4397,19 +5043,20 @@ func _update_proximity_prompt() -> void:
 		var dn := pos.distance_to(nn.position)
 		if dn < 2.65 and dn < best_d:
 			best_d = dn
-			best = {"kind": "npc", "data": nd, "label": "♪ 与「%s」聊天" % String(nd["name"]), "btn": "对话"}
+			var nh := GameState.get_npc_hearts(String(nd["id"]))
+			best = {"kind": "npc", "data": nd, "label": "♥ 与「%s」（%d/5♥）聊天 · 送礼" % [String(nd["name"]), nh], "btn": "对话"}
 
 	var dh := pos.distance_to(FARMHOUSE_DOOR_POS)
 	if dh < 2.4 and dh < best_d:
 		best_d = dh
-		best = {"kind": "farmhouse", "label": "☀ 推门回白墙黛瓦老屋安眠至清晨", "btn": "安眠"}
+		best = {"kind": "farmhouse", "label": "☀ 推门回白墙黛瓦老屋安眠并结算今日", "btn": "安眠"}
 
 	_current_target = best
 	if best.is_empty():
-		prompt_updated.emit("", false, "foot", "伸懒腰")
+		_emit_prompt("", false, "foot", "伸懒腰")
 	else:
 		if String(best["kind"]) == "plot":
 			plot_ring.position = PLOT_POSITIONS[int(best["idx"])] + Vector3(0, 0.14, 0)
 			plot_ring.visible = true
-		prompt_updated.emit(String(best["label"]), true, "foot", String(best["btn"]))
+		_emit_prompt(String(best["label"]), true, "foot", String(best["btn"]))
 

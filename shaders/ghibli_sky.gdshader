@@ -28,10 +28,10 @@ float noise2(vec2 p) {
 
 float fbm(vec2 p) {
 	float v = 0.0;
-	float a = 0.54;
-	for (int i = 0; i < 5; i++) {
+	float a = 0.56;
+	for (int i = 0; i < 3; i++) {
 		v += a * noise2(p);
-		p = p * 2.02 + vec2(13.2, 7.7);
+		p = p * 2.04 + vec2(13.2, 7.7);
 		a *= 0.48;
 	}
 	return v;

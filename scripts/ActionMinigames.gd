@@ -22,6 +22,7 @@ var _catch_prog: float = 0.32
 var _reel_held: bool = false
 var _last_reel_sent: bool = false
 var _from_boat: bool = false
+var _hooked_king_id: String = ""
 var _fish_status_lbl: Label
 var _fish_draw_box: Control
 var _fish_btn: Button
@@ -108,10 +109,12 @@ func open_fishing(from_boat: bool) -> void:
 	_clear_content()
 	_mode = "fishing"
 	_from_boat = from_boat
+	_hooked_king_id = ""
 	_fish_phase = "wait"
-	_fish_wait_timer = randf_range(1.2, 2.4)
+	_fish_wait_timer = randf_range(1.2, 2.3)
 	_fish_pos = 0.45
 	_fish_target = 0.65
+	_bar_size = 0.28 + GameState.get_fishing_bar_bonus()
 	_bar_pos = 0.36
 	_bar_vel = 0.0
 	_catch_prog = 0.34
@@ -264,6 +267,7 @@ func _on_wok_toss() -> void:
 		cooking_live_update.emit("toss_hit", did)
 		if _cook_hits >= 3:
 			GameState.add_item(did, 1)
+			GameState.total_dishes_cooked += 1
 			if not GameState.table_dishes.has(did):
 				GameState.table_dishes.push_front(did)
 				if GameState.table_dishes.size() > 3:
@@ -289,6 +293,24 @@ func _on_wok_toss() -> void:
 		cooking_live_update.emit("toss_miss", did)
 		_cook_status_lbl.text = "偏了一点点，看准中间金色旺火区再颠勺！（%d/3）" % _cook_hits
 
+func _roll_legendary_fish_king() -> String:
+	var king_chance := 0.10
+	if _from_boat:
+		king_chance += 0.08
+	if GameState.has_decor("koi_school"):
+		king_chance += 0.08
+	if GameState.weather == "rain" or GameState.season_idx == 3:
+		king_chance += 0.08
+	if randf() > king_chance:
+		return ""
+	if GameState.weather == "rain" and randf() < 0.65:
+		return "fish_jade_turtle"
+	if (GameState.is_night() or GameState.is_sunset() or GameState.season_idx == 2) and randf() < 0.65:
+		return "fish_moon_crab"
+	if _from_boat or randf() < 0.55:
+		return "fish_gold_koi"
+	return "fish_moon_crab"
+
 func _process(delta: float) -> void:
 	if not visible:
 		return
@@ -298,20 +320,27 @@ func _process(delta: float) -> void:
 			_fish_wait_timer -= delta
 			if _fish_wait_timer <= 0.0:
 				_fish_phase = "reel"
+				_hooked_king_id = _roll_legendary_fish_king()
 				SoundSynth.play_fish_bite()
-				fishing_live_update.emit("bite", false, "")
-				_fish_status_lbl.text = "★ 鱼咬钩了！长按按钮或空格让绿条框住小鱼！"
+				fishing_live_update.emit("bite", false, _hooked_king_id)
+				if _hooked_king_id != "":
+					_fish_status_lbl.add_theme_color_override("font_color", Color(0.84, 0.42, 0.06))
+					_fish_status_lbl.text = "★★★ 巨物咬钩！！疑似传说鱼王上钩，稳住绿条！"
+				else:
+					_fish_status_lbl.add_theme_color_override("font_color", Color(0.14, 0.44, 0.56))
+					_fish_status_lbl.text = "★ 鱼咬钩了！长按按钮或空格让绿条框住小鱼！"
 		elif _fish_phase == "reel":
 			_fish_target_timer -= delta
 			if _fish_target_timer <= 0.0:
-				_fish_target_timer = randf_range(0.45, 1.15)
+				_fish_target_timer = randf_range(0.38, 0.92) if _hooked_king_id != "" else randf_range(0.45, 1.15)
 				_fish_target = randf_range(0.08, 0.90)
-			_fish_pos = lerpf(_fish_pos, _fish_target, delta * 2.5)
+			var fish_spd := 3.15 if _hooked_king_id != "" else 2.5
+			_fish_pos = lerpf(_fish_pos, _fish_target, delta * fish_spd)
 
 			var holding := _reel_held or Input.is_action_pressed("jump") or Input.is_action_pressed("interact")
 			if holding != _last_reel_sent:
 				_last_reel_sent = holding
-				fishing_live_update.emit("reel", holding, "")
+				fishing_live_update.emit("reel", holding, _hooked_king_id)
 			if holding:
 				_bar_vel += 2.35 * delta
 			else:
@@ -327,9 +356,9 @@ func _process(delta: float) -> void:
 
 			var inside := _fish_pos >= _bar_pos and _fish_pos <= (_bar_pos + _bar_size)
 			if inside:
-				_catch_prog = minf(1.0, _catch_prog + delta * 0.34)
+				_catch_prog = minf(1.0, _catch_prog + delta * (0.31 if _hooked_king_id != "" else 0.34))
 			else:
-				_catch_prog = maxf(0.0, _catch_prog - delta * 0.22)
+				_catch_prog = maxf(0.0, _catch_prog - delta * (0.24 if _hooked_king_id != "" else 0.22))
 
 			if _catch_prog >= 1.0:
 				_finish_fishing(true)
@@ -354,32 +383,42 @@ func _finish_fishing(success: bool) -> void:
 	visible = false
 	_mode = ""
 	if success:
-		var roll := randf()
-		var catch_id := "carp"
-		var has_koi_school := GameState.has_decor("koi_school")
-		if (_from_boat and roll > (0.50 if has_koi_school else 0.72)) or (has_koi_school and roll > 0.80):
-			catch_id = "koi"
-		elif roll > 0.72:
-			catch_id = "crayfish"
-		elif roll > 0.52:
-			catch_id = "lotus"
-		elif roll > 0.30:
-			catch_id = "shrimp"
+		var catch_id := _hooked_king_id
+		if catch_id == "":
+			var roll := randf()
+			catch_id = "carp"
+			var has_koi_school := GameState.has_decor("koi_school")
+			if (_from_boat and roll > (0.50 if has_koi_school else 0.72)) or (has_koi_school and roll > 0.80):
+				catch_id = "koi"
+			elif roll > 0.72:
+				catch_id = "crayfish"
+			elif roll > 0.52:
+				catch_id = "lotus"
+			elif roll > 0.30:
+				catch_id = "shrimp"
 		GameState.add_item(catch_id, 1)
-		SoundSynth.play_harvest()
+		GameState.total_fish_caught += 1
+		GameState.today_stats["fish"] = int(GameState.today_stats.get("fish", 0)) + 1
+		if _hooked_king_id != "":
+			SoundSynth.play_quest_done()
+			GameState.toast_requested.emit("★★★ 传说奇遇！！竟钓起了「%s」（估值 %d 铜钱）！" % [GameState.get_item_name(catch_id), GameState.get_item_sell_price(catch_id)])
+		else:
+			SoundSynth.play_harvest()
+			GameState.toast_requested.emit("★ 提竿成功！钓起了一条活蹦乱跳的「%s」！" % GameState.get_item_name(catch_id))
 		fishing_live_update.emit("catch", false, catch_id)
-		GameState.toast_requested.emit("★ 提竿成功！钓起了一条活蹦乱跳的「%s」！" % GameState.get_item_name(catch_id))
 		GameState.save_game()
 	else:
 		SoundSynth.play_splash()
 		fishing_live_update.emit("end", false, "")
 		GameState.toast_requested.emit("哎呀，鱼儿甩尾脱钩跑掉了，再试一竿吧！")
+	_hooked_king_id = ""
 	minigame_closed.emit(false)
 
 func _close_all() -> void:
 	var prev_mode := _mode
 	visible = false
 	_mode = ""
+	_hooked_king_id = ""
 	if prev_mode == "fishing":
 		fishing_live_update.emit("end", false, "")
 	elif prev_mode.begins_with("cooking"):
@@ -390,17 +429,23 @@ func _draw_fishing_bar() -> void:
 	var w := _fish_draw_box.size.x
 	# Main horizontal water track
 	var track := Rect2(10.0, 14.0, w - 20.0, 42.0)
-	_fish_draw_box.draw_rect(track, Color(0.11, 0.42, 0.55), true)
+	_fish_draw_box.draw_rect(track, Color(0.16, 0.36, 0.56) if _hooked_king_id != "" else Color(0.11, 0.42, 0.55), true)
 
 	# Green player capture zone
 	var gx := track.position.x + _bar_pos * track.size.x
 	var gw := _bar_size * track.size.x
 	_fish_draw_box.draw_rect(Rect2(gx, track.position.y + 3.0, gw, track.size.y - 6.0), Color(0.32, 0.84, 0.44, 0.82), true)
 
-	# Darting fish marker
+	# Darting fish marker (golden crown aura when a Legendary Fish King bites!)
 	var fx := track.position.x + _fish_pos * track.size.x
-	_fish_draw_box.draw_circle(Vector2(fx, track.position.y + track.size.y * 0.5), 12.0, Color(1.0, 0.86, 0.32))
-	_fish_draw_box.draw_circle(Vector2(fx + 4.0, track.position.y + track.size.y * 0.5 - 3.0), 2.5, Color(0.15, 0.12, 0.08))
+	var fy := track.position.y + track.size.y * 0.5
+	if _hooked_king_id != "":
+		_fish_draw_box.draw_circle(Vector2(fx, fy), 16.5, Color(1.0, 0.78, 0.14, 0.45))
+		_fish_draw_box.draw_circle(Vector2(fx, fy), 13.0, Color(1.0, 0.52, 0.14))
+		_fish_draw_box.draw_circle(Vector2(fx + 4.5, fy - 3.5), 2.8, Color(1.0, 0.96, 0.70))
+	else:
+		_fish_draw_box.draw_circle(Vector2(fx, fy), 12.0, Color(1.0, 0.86, 0.32))
+		_fish_draw_box.draw_circle(Vector2(fx + 4.0, fy - 3.0), 2.5, Color(0.15, 0.12, 0.08))
 
 	# Golden catch meter below
 	var prog_bg := Rect2(10.0, 74.0, w - 20.0, 22.0)
